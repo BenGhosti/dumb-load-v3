@@ -6,6 +6,7 @@ const {
   validatePin, 
   safeCompare, 
   isLockedOut, 
+  getLockoutState, 
   recordAttempt, 
   resetAttempts,
   MAX_ATTEMPTS,
@@ -18,6 +19,24 @@ const { hasPasskeysSync } = require('../services/passkeyStore');
 const { isGuestFeatureEnabled, getGuestPinByPin, getPinStatus, updateGuestPin } = require('../utils/guestPins');
 
 const SESSION_COOKIE_NAME = 'DUMBLOAD_SESSION';
+
+/**
+ * Format a duration for user-facing lockout messages.
+ * @param {number} ms - Duration in milliseconds
+ * @returns {string} Human-readable duration
+ */
+function formatWaitTime(ms) {
+  const totalMinutes = Math.max(1, Math.ceil(ms / 60000));
+  if (totalMinutes < 60) {
+    return `${totalMinutes} minute${totalMinutes === 1 ? '' : 's'}`;
+  }
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (minutes === 0) {
+    return `${hours} hour${hours === 1 ? '' : 's'}`;
+  }
+  return `${hours}h ${minutes}m`;
+}
 
 /**
  * Verify PIN
@@ -62,17 +81,15 @@ router.post('/verify-pin', async (req, res) => {
       });
     }
 
-    // Check for lockout
+    // Check for lockout (attempts during lockout must not extend/escalate it)
     if (isLockedOut(ip)) {
-      const attempts = recordAttempt(ip);
-      const timeLeft = Math.ceil(
-        (LOCKOUT_DURATION - (Date.now() - attempts.lastAttempt)) / 1000 / 60
-      );
-      
+      const lockout = getLockoutState(ip);
+      res.set('Retry-After', String(Math.max(1, Math.ceil(lockout.remainingMs / 1000))));
+
       logger.warn(`Login attempt from locked out IP: ${ip}`);
       return res.status(429).json({ 
         success: false,
-        error: `Too many PIN verification attempts. Please try again in ${timeLeft} minutes.`
+        error: `Too many PIN verification attempts. Please try again in ${formatWaitTime(lockout.remainingMs)}.`
       });
     }
 
@@ -103,14 +120,20 @@ router.post('/verify-pin', async (req, res) => {
 
     // Record failed attempt
     const attempts = recordAttempt(ip);
-    const attemptsLeft = MAX_ATTEMPTS - attempts.count;
+    const attemptsLeft = Math.max(0, MAX_ATTEMPTS - attempts.count);
 
     logger.warn(`Failed PIN verification from IP: ${ip} (${attemptsLeft} attempts remaining)`);
-    res.status(401).json({
+    if (attemptsLeft > 0) {
+      return res.status(401).json({
+        success: false,
+        error: `Invalid PIN. ${attemptsLeft} attempts remaining.`
+      });
+    }
+
+    const lockoutMs = attempts.lockoutDurationMs || LOCKOUT_DURATION;
+    return res.status(401).json({
       success: false,
-      error: attemptsLeft > 0 ?
-        `Invalid PIN. ${attemptsLeft} attempts remaining.` :
-        'Too many PIN verification attempts. Account locked for 15 minutes.'
+      error: `Too many PIN verification attempts. Account locked for ${formatWaitTime(lockoutMs)}.`
     });
   } catch (err) {
     logger.error(`PIN verification error: ${err.message}`);
@@ -147,14 +170,12 @@ router.post('/guest-verify', async (req, res) => {
 
     // Shared lockout protection with the master PIN verification
     if (isLockedOut(ip)) {
-      const attempts = recordAttempt(ip);
-      const timeLeft = Math.ceil(
-        (LOCKOUT_DURATION - (Date.now() - attempts.lastAttempt)) / 1000 / 60
-      );
+      const lockout = getLockoutState(ip);
+      res.set('Retry-After', String(Math.max(1, Math.ceil(lockout.remainingMs / 1000))));
       logger.warn(`Guest login attempt from locked out IP: ${ip}`);
       return res.status(429).json({
         success: false,
-        error: `Too many PIN verification attempts. Please try again in ${timeLeft} minutes.`
+        error: `Too many PIN verification attempts. Please try again in ${formatWaitTime(lockout.remainingMs)}.`
       });
     }
 
