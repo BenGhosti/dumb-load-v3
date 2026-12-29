@@ -377,72 +377,6 @@ const config = {
    * Path to the guest PIN storage file
    */
   guestPinsFilePath: require('path').join(resolvedConfigDir, 'guestPins.json'),
-
-  // =====================
-  // Malware scanning
-  // =====================
-  /**
-   * ClamAV scan scope: 'off' (disabled), 'guest' (only guest uploads), 'all' (every upload)
-   */
-  clamavScanEnabled: (() => {
-    const v = (process.env.CLAMAV_SCAN_ENABLED || 'off').toLowerCase();
-    return ['off', 'guest', 'all'].includes(v) ? v : 'off';
-  })(),
-  /**
-   * clamd host / port (TCP)
-   */
-  clamavHost: process.env.CLAMAV_HOST || '127.0.0.1',
-  clamavPort: parseInt(process.env.CLAMAV_PORT || '3310', 10) || 3310,
-  /**
-   * Scan timeout in ms (default: 120000). Idle timeout: resets on activity,
-   * so large uploads can stream while clamd still gets time to scan them.
-   */
-  clamavTimeoutMs: parseInt(process.env.CLAMAV_TIMEOUT_MS || '120000', 10) || 120000,
-  /**
-   * true = accept upload when clamd is unreachable (with warning), false = reject
-   * Default is fail-closed so a broken/misconfigured scanner cannot silently
-   * let uploads through unscanned.
-   */
-  clamavFailOpen: process.env.CLAMAV_FAIL_OPEN === 'true',
-  /**
-   * Optional VirusTotal scan as additional engine (applies to ALL uploads)
-   */
-  virustotalEnabled: process.env.VIRUSTOTAL_ENABLED === 'true',
-  /**
-   * VirusTotal API key(s), comma-separated for rotation: "key1,key2,key3".
-   * When the first key hits its rate limit the next key is used automatically.
-   */
-  virustotalApiKey: process.env.VIRUSTOTAL_API_KEY || '',
-  /**
-   * Parsed array of VirusTotal API keys (from the comma-separated env var)
-   */
-  virustotalApiKeys: (() => {
-    return (process.env.VIRUSTOTAL_API_KEY || '')
-      .split(',')
-      .map(k => k.trim())
-      .filter(Boolean);
-  })(),
-  /**
-   * Max file size for VirusTotal scan in MB (free tier: 32)
-   */
-  virustotalMaxFileSizeBytes: (() => {
-    const mb = parseInt(process.env.VIRUSTOTAL_MAX_FILE_SIZE || '32', 10);
-    const mbs = (isNaN(mb) || mb < 1) ? 32 : mb;
-    return mbs * 1024 * 1024;
-  })(),
-  /**
-   * Number of malicious engine findings required to treat a file as infected
-   */
-  virustotalMinMaliciousEngines: (() => {
-    const n = parseInt(process.env.VIRUSTOTAL_MIN_MALICIOUS_ENGINES || '3', 10);
-    return (isNaN(n) || n < 1) ? 3 : n;
-  })(),
-  /**
-   * Upload unknown files to VirusTotal for a fresh analysis.
-   * Default false: only the SHA-256 hash is sent (privacy-safe). When true,
-   * files whose hash is not yet known are uploaded (public in the free tier).
-   */
-  virustotalUploadUnknown: process.env.VIRUSTOTAL_UPLOAD_UNKNOWN === 'true',
 };
 
 console.log(`Upload directory configured as: ${config.uploadDir}`);
@@ -496,23 +430,6 @@ function validateConfig() {
     }
   }
 
-  if (config.virustotalEnabled) {
-    if (config.virustotalApiKeys.length === 0) {
-      errors.push('VIRUSTOTAL_ENABLED=true requires VIRUSTOTAL_API_KEY to be set');
-    } else if (config.virustotalUploadUnknown) {
-      logger.warn(`VirusTotal: ${config.virustotalApiKeys.length} key(s) configured, unknown files will be UPLOADED for analysis (public samples in the free tier!). Hash lookups alone stay private.`);
-    } else {
-      logger.info(`VirusTotal scanning enabled (${config.virustotalApiKeys.length} API key(s), hash lookup only - no file content is sent)`);
-    }
-  }
-
-  if (config.clamavScanEnabled !== 'off') {
-    logger.info(`ClamAV scanning enabled (scope: ${config.clamavScanEnabled}) - clamd at ${config.clamavHost}:${config.clamavPort}`);
-    if (config.clamavFailOpen) {
-      logger.warn('ClamAV: CLAMAV_FAIL_OPEN=true - uploads will be ACCEPTED UNSCANNED if clamd is unreachable');
-    }
-  }
-  
   if (config.nodeEnv === 'production') {
     if (!config.appriseUrl) {
       logger.info('Notifications disabled - No Configuration');

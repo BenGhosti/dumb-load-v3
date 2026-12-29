@@ -359,11 +359,11 @@ async function updateGuestPin(id, updates) {
 }
 
 /**
- * Record a successful, scan-approved guest upload and consume quota.
- * Only call AFTER the upload fully finished and passed the ClamAV scan.
+ * Record a successful guest upload and consume quota.
+ * Only call AFTER the upload fully finished.
  * @param {string} id - PIN record ID
  * @param {number} size - File size in bytes
- * @param {Object} info - { filename, scanStatus }
+ * @param {Object} info - { filename }
  * @param {string} [uploadId] - Upload ID of the reservation to consume
  * @returns {Promise<Object|null>} The created upload log entry, or null if the record is gone/inactive
  */
@@ -377,8 +377,6 @@ async function recordGuestUpload(id, size, info = {}, uploadId = null) {
     filename: info.filename || 'unknown',
     size,
     at: Date.now(),
-    scanStatus: info.scanStatus || 'ok',
-    vtStatus: info.vtStatus || null,
   };
   record.uploads = record.uploads.concat(entry).slice(-MAX_UPLOAD_LOG_ENTRIES);
   record.uploadCount += 1;
@@ -387,66 +385,6 @@ async function recordGuestUpload(id, size, info = {}, uploadId = null) {
   await saveGuestPins(pins);
   logger.info(`Guest PIN ${id}: recorded upload ${entry.filename} (${size} bytes)`);
   return entry;
-}
-
-/**
- * Update the VirusTotal scan status of an existing upload log entry.
- * Stored separately in `vtStatus` so the ClamAV result in `scanStatus` is
- * preserved.
- * @param {string} id - PIN record ID
- * @param {string} uploadLogId - Upload log entry ID
- * @param {string} vtStatus - e.g. 'vt-ok', 'vt-found', 'vt-error', 'vt-skipped'
- * @returns {Promise<boolean>} True if updated
- */
-async function updateGuestUploadScanStatus(id, uploadLogId, vtStatus) {
-  const pins = await loadGuestPins();
-  const record = pins.find(p => p.id === id);
-  if (!record) return false;
-  const entry = record.uploads.find(u => u.id === uploadLogId);
-  if (!entry) return false;
-  entry.vtStatus = vtStatus;
-  await saveGuestPins(pins);
-  return true;
-}
-
-/**
- * Refund the quota of a recorded guest upload while keeping its log entry
- * (used when a later VirusTotal verdict deletes the file).
- * @param {string} id - PIN record ID
- * @param {string} uploadLogId - Upload log entry ID
- * @returns {Promise<boolean>} True if refunded
- */
-async function refundGuestUploadQuota(id, uploadLogId) {
-  const pins = await loadGuestPins();
-  const record = pins.find(p => p.id === id);
-  if (!record) return false;
-  const entry = record.uploads.find(u => u.id === uploadLogId);
-  if (!entry || entry.quotaRefunded) return false;
-  entry.quotaRefunded = true;
-  record.uploadCount = Math.max(0, record.uploadCount - 1);
-  record.totalBytes = Math.max(0, (record.totalBytes || 0) - (entry.size || 0));
-  await saveGuestPins(pins);
-  return true;
-}
-
-/**
- * Remove a recorded guest upload (used when a later VirusTotal verdict
- * deletes the file).
- * @param {string} id - PIN record ID
- * @param {string} uploadLogId - Upload log entry ID
- * @returns {Promise<boolean>} True if removed
- */
-async function removeGuestUpload(id, uploadLogId) {
-  const pins = await loadGuestPins();
-  const record = pins.find(p => p.id === id);
-  if (!record) return false;
-  const index = record.uploads.findIndex(u => u.id === uploadLogId);
-  if (index === -1) return false;
-  const [removedEntry] = record.uploads.splice(index, 1);
-  record.uploadCount = Math.max(0, record.uploadCount - 1);
-  record.totalBytes = Math.max(0, (record.totalBytes || 0) - (removedEntry.size || 0));
-  await saveGuestPins(pins);
-  return true;
 }
 
 /**
@@ -523,9 +461,6 @@ module.exports = {
   deleteGuestPin,
   updateGuestPin,
   recordGuestUpload,
-  updateGuestUploadScanStatus,
-  refundGuestUploadQuota,
-  removeGuestUpload,
   cleanupExpiredGuestPins,
   startGuestPinCleanup,
   stopGuestPinCleanup,
