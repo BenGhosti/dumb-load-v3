@@ -129,8 +129,8 @@ async function verifyPasskeyRegistration(challengeId, response, passkeyName, con
   }
 
   const expectedChallenge = entry.challenge;
-  const rpId = context.rpId || entry.rpId || config.rpId;
-  const rpOrigin = context.rpOrigin || entry.rpOrigin || config.rpOrigin;
+  const rpId = entry.rpId || context.rpId || config.rpId;
+  const rpOrigin = entry.rpOrigin || context.rpOrigin || config.rpOrigin;
 
   try {
     const verification = await verifyRegistrationResponse({
@@ -214,8 +214,8 @@ async function verifyPasskeyAuthentication(challengeId, response, context = {}) 
   }
 
   const expectedChallenge = entry.challenge;
-  const rpId = context.rpId || entry.rpId || config.rpId;
-  const rpOrigin = context.rpOrigin || entry.rpOrigin || config.rpOrigin;
+  const rpId = entry.rpId || context.rpId || config.rpId;
+  const rpOrigin = entry.rpOrigin || context.rpOrigin || config.rpOrigin;
 
   const credentialId = response.id;
   const storedKey = await passkeyStore.getPasskey(credentialId);

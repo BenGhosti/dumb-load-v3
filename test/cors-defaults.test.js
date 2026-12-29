@@ -93,4 +93,42 @@ describe('CORS defaults', () => {
     const upload = await makeRequest('POST', '/api/upload/init', { filename: 'cli.txt', fileSize: 1 }, { Cookie: cookie });
     assert.strictEqual(upload.status, 200, upload.body);
   });
+
+  it('allows same-origin requests on a host different from BASE_URL', async () => {
+    const host = '192.168.50.10:3800';
+    const origin = `http://${host}`;
+
+    const login = await makeRequest('POST', '/api/auth/verify-pin', { pin: '12345' }, { Host: host });
+    assert.strictEqual(login.status, 200, login.body);
+    const cookie = login.headers['set-cookie'].map((c) => c.split(';')[0]).join('; ');
+
+    const script = await makeRequest('GET', '/webauthn.js', null, {
+      Host: host,
+      Referer: `${origin}/login.html`,
+    });
+    assert.strictEqual(script.status, 200);
+    assert.match(script.body, /function toAuthOptions/);
+
+    const index = await makeRequest('GET', '/', null, {
+      Host: host,
+      Referer: `${origin}/login.html`,
+      Cookie: cookie,
+    });
+    assert.strictEqual(index.status, 200);
+
+    const upload = await makeRequest('POST', '/api/upload/init', { filename: 'alias.txt', fileSize: 1 }, {
+      Host: host,
+      Origin: origin,
+      Cookie: cookie,
+    });
+    assert.strictEqual(upload.status, 200, upload.body);
+  });
+
+  it('still rejects cross-origin requests on a non-BASE_URL host', async () => {
+    const res = await makeRequest('POST', '/api/upload/init', { filename: 'x.txt', fileSize: 1 }, {
+      Host: '192.168.50.10:3800',
+      Origin: 'https://evil.example',
+    });
+    assert.strictEqual(res.status, 403);
+  });
 });

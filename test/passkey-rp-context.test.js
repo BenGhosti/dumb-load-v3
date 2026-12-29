@@ -69,11 +69,21 @@ function makeRequest(method, route, body = null, headers = {}) {
 }
 
 describe('Passkey RP context', () => {
-  it('uses configured BASE_URL host instead of a spoofed Host header', () => {
+  it('derives RP ID and origin from the request host', () => {
+    const ctx = passkeyRoutes.getRpContext({
+      protocol: 'https',
+      headers: { host: 'drop.example:8443' },
+      get: () => 'drop.example:8443',
+    });
+    assert.strictEqual(ctx.rpId, 'drop.example');
+    assert.strictEqual(ctx.rpOrigin, 'https://drop.example:8443');
+  });
+
+  it('falls back to BASE_URL when the Host header is missing or invalid', () => {
     const ctx = passkeyRoutes.getRpContext({
       protocol: 'http',
-      headers: { host: 'evil.example', 'x-forwarded-proto': 'https' },
-      get: () => 'evil.example',
+      headers: { host: 'bad host/path' },
+      get: () => 'bad host/path',
     });
     assert.strictEqual(ctx.rpId, 'dumbload.example');
     assert.strictEqual(ctx.rpOrigin, 'http://dumbload.example');
@@ -88,10 +98,10 @@ describe('Passkey RP context', () => {
     assert.strictEqual(ctx.rpOrigin, 'http://dumbload.example');
   });
 
-  it('returns the configured RP ID in auth-options', async () => {
-    const res = await makeRequest('POST', '/api/passkey/auth-options', {}, { Host: 'evil.example' });
+  it('returns the request-derived RP ID in auth-options', async () => {
+    const res = await makeRequest('POST', '/api/passkey/auth-options', {}, { Host: 'drop.example' });
     assert.strictEqual(res.status, 200, res.body);
     const parsed = JSON.parse(res.body);
-    assert.strictEqual(parsed.options.rpId ?? parsed.options.rp?.id, 'dumbload.example');
+    assert.strictEqual(parsed.options.rpId ?? parsed.options.rp?.id, 'drop.example');
   });
 });

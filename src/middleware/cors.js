@@ -1,3 +1,5 @@
+const { getRequestOrigin } = require('../utils/requestOrigin');
+
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS ?? process.env.ALLOWED_IFRAME_ORIGINS ?? '').trim();
 const NODE_ENV = process.env.NODE_ENV || 'production';
 let allowedOrigins = [];
@@ -63,17 +65,29 @@ function validateOrigin(origin) {
   }
 }
 
+function isSameOriginRequest(req, origin) {
+  if (allowAnyOrigin) return true;
+  const requestOrigin = getRequestOrigin(req);
+  if (!requestOrigin || !origin) return false;
+  try {
+    return normalizeOrigin(origin) === requestOrigin;
+  } catch {
+    return false;
+  }
+}
+
 function originValidationMiddleware(req, res, next) {
   const origin = req.headers.origin || req.headers.referer;
 
   // Non-browser clients send neither Origin nor Referer. Authentication
   // cookies are SameSite=Strict, so cross-site browser requests cannot carry
-  // a session; any browser request that does send Origin/Referer must match
-  // the allowlist (never trust a spoofable Host header as fallback).
+  // a session; any browser request that does send Origin/Referer must either
+  // match the origin it was actually sent to (LAN IP, hostname, reverse proxy)
+  // or match the configured allowlist.
   if (!origin) {
       return next();
   }
-  if (validateOrigin(origin)) {
+  if (isSameOriginRequest(req, origin) || validateOrigin(origin)) {
       return next();
   }
   return res.status(403).json({ error: 'Forbidden' });
@@ -95,4 +109,4 @@ function getCorsOptions(baseUrl) {
   return corsOptions;
 }
 
-module.exports = { getCorsOptions, originValidationMiddleware, validateOrigin, allowedOrigins };
+module.exports = { getCorsOptions, originValidationMiddleware, validateOrigin, isSameOriginRequest, allowedOrigins };

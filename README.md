@@ -143,7 +143,7 @@ All settings live in the `.env` file. Copy `.env.example` to get started.
 
 | Variable            | Description                                    | Default             |
 | ------------------- | ---------------------------------------------- | ------------------- |
-| `ALLOWED_ORIGINS`   | Comma-separated allowed CORS origins (empty = same-origin only; `*` = credential-less wildcard) | `BASE_URL` origin   |
+| `ALLOWED_ORIGINS`   | Comma-separated additional allowed CORS origins (empty = same-origin requests + `BASE_URL` origin; `*` = credential-less wildcard) | `BASE_URL` origin   |
 | `ALLOWED_IFRAME_ORIGINS` | *(deprecated — use `ALLOWED_ORIGINS`)*     | *(none)*            |
 
 ---
@@ -156,7 +156,7 @@ Give people temporary upload access without handing out the master PIN:
 2. Log in as admin and open the main page's **guest PIN** button (top-left) or the secret admin page.
 3. Create a PIN (choose TTL, max uploads, total quota). The PIN is shown **exactly once** — copy it and share it.
 4. Guests open your URL, enter **their name + the guest PIN**, and can only upload. Files land in `uploads/guest/<name>_<pinId>_<YYYYMMDD>/`.
-5. The admin page lists every PIN with status, usage, quota, and a per-PIN upload log (with scan results) — no Apprise needed for guests.
+5. The admin page lists every PIN with status, usage, quota, and a per-PIN upload log - no Apprise needed for guests.
 
 Guest PINs:
 - are as long as the master PIN (they cannot be distinguished from outside),

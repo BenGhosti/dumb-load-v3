@@ -9,6 +9,7 @@ const { config } = require('../config');
 const logger = require('../utils/logger');
 const { createSession, getSessionCookieOptions } = require('../utils/session');
 const { getClientIp } = require('../utils/ipExtractor');
+const { getRequestOrigin } = require('../utils/requestOrigin');
 const { requireAuth } = require('../middleware/security');
 const {
   generatePasskeyRegistrationOptions,
@@ -22,47 +23,28 @@ const SESSION_COOKIE_NAME = 'DUMBLOAD_SESSION';
 
 /**
  * Derive the WebAuthn Relying Party context from the incoming request.
- * Using the request's own host fixes "rp.id cannot be used with the current
- * origin" errors that happen when BASE_URL differs from how the user actually
- * accesses the app (different hostname/IP/port). DUMBLOAD_RP_ID still acts as
- * an explicit override.
+ * Using the request's own origin fixes "rp.id cannot be used with the current
+ * origin" errors when BASE_URL differs from how the user accesses the app
+ * (LAN IP, hostname, reverse-proxy domain). Cross-origin requests are already
+ * rejected by origin validation. DUMBLOAD_RP_ID still acts as an explicit override.
  * @param {object} req - Express request object
  * @returns {{rpId: string, rpOrigin: string}}
  */
 function getRpContext(req) {
   const explicitRpId = (process.env.DUMBLOAD_RP_ID || '').trim();
+  const requestOrigin = getRequestOrigin(req);
+  const rpOrigin = requestOrigin || config.rpOrigin;
 
-  // Prefer the configured BASE_URL host/origin. Only fall back to the request
-  // host when BASE_URL is not set (validated for basic host syntax).
-  let host = '';
-  let protocol = req.protocol;
-  const configuredBaseUrl = (process.env.BASE_URL || '').trim();
-  if (configuredBaseUrl) {
+  let requestHostname = '';
+  if (requestOrigin) {
     try {
-      const base = new URL(configuredBaseUrl);
-      host = base.host;
-      if (base.protocol === 'https:') protocol = 'https';
+      requestHostname = new URL(requestOrigin).hostname.replace(/^\[|\]$/g, '');
     } catch {
-      /* invalid BASE_URL is reported by config validation */
-    }
-  }
-  if (!host) {
-    const requestHost = (req.get('host') || '').trim();
-    host = /^[a-z0-9.-]+(:\d+)?$/i.test(requestHost) ? requestHost : 'localhost';
-  }
-
-  // Only trust X-Forwarded-Proto when proxy trust is explicitly enabled.
-  // Without TRUST_PROXY an arbitrary client could spoof the protocol.
-  if (protocol === 'http' && config.trustProxy) {
-    const forwardedProto = ((req.headers['x-forwarded-proto'] || '').toString().split(',')[0] || '').trim();
-    if (forwardedProto === 'https') {
-      protocol = 'https';
+      /* fall back to configured RP ID */
     }
   }
 
-  const hostname = host.replace(/:\d+$/, '');
-  const rpId = explicitRpId || hostname || config.rpId || 'localhost';
-  const rpOrigin = `${protocol}://${host}`;
+  const rpId = explicitRpId || requestHostname || config.rpId || 'localhost';
   return { rpId, rpOrigin };
 }
 

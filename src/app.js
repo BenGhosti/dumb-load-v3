@@ -109,6 +109,7 @@ app.use((req, res, next) => {
     '/verify-pin',
     '/assets/',
     '/styles.css',
+    '/webauthn.js',
     '/manifest.json',
     '/asset-manifest.json',
     '/toastify',
