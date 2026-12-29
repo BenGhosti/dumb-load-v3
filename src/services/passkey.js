@@ -138,7 +138,7 @@ async function verifyPasskeyRegistration(challengeId, response, passkeyName, con
       expectedChallenge,
       expectedOrigin: rpOrigin,
       expectedRPID: rpId,
-      requireUserVerification: false
+      requireUserVerification: true
     });
 
     if (!verification.verified || !verification.registrationInfo) {
@@ -148,8 +148,7 @@ async function verifyPasskeyRegistration(challengeId, response, passkeyName, con
       );
       return {
         verified: false,
-        error: `Registration verification failed (origin mismatch: server expected ${rpOrigin}, browser reported ${clientOrigin}). ` +
-          'Make sure BASE_URL and the access URL match, and set TRUST_PROXY=true behind a reverse proxy.'
+        error: 'Registration verification failed. Make sure BASE_URL matches the URL used to access DumbLoad.'
       };
     }
 
@@ -170,7 +169,7 @@ async function verifyPasskeyRegistration(challengeId, response, passkeyName, con
     return { verified: true, name: passkeyName };
   } catch (err) {
     logger.error(`Registration verification error: ${err.message}`);
-    return { verified: false, error: `Registration verification failed: ${err.message}` };
+    return { verified: false, error: 'Registration verification failed' };
   }
 }
 
@@ -238,7 +237,7 @@ async function verifyPasskeyAuthentication(challengeId, response, context = {}) 
       expectedOrigin: rpOrigin,
       expectedRPID: rpId,
       credential,
-      requireUserVerification: false
+      requireUserVerification: true
     });
 
     if (!verification.verified || !verification.authenticationInfo) {
@@ -248,7 +247,7 @@ async function verifyPasskeyAuthentication(challengeId, response, context = {}) 
       );
       return {
         verified: false,
-        error: `Authentication verification failed (origin mismatch: server expected ${rpOrigin}, browser reported ${clientOrigin}).`
+        error: 'Authentication verification failed'
       };
     }
 
@@ -261,7 +260,7 @@ async function verifyPasskeyAuthentication(challengeId, response, context = {}) 
     return { verified: true, name: storedKey.name };
   } catch (err) {
     logger.error(`Authentication verification error: ${err.message}`);
-    return { verified: false, error: `Authentication verification failed: ${err.message}` };
+    return { verified: false, error: 'Authentication verification failed' };
   }
 }
 
