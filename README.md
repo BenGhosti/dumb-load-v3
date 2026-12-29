@@ -164,7 +164,7 @@ All settings live in the `.env` file. Copy `.env.example` to get started.
 
 | Variable            | Description                                    | Default             |
 | ------------------- | ---------------------------------------------- | ------------------- |
-| `ALLOWED_ORIGINS`   | Comma-separated allowed CORS origins           | `*`                 |
+| `ALLOWED_ORIGINS`   | Comma-separated allowed CORS origins (empty = same-origin only; `*` = credential-less wildcard) | `BASE_URL` origin   |
 | `ALLOWED_IFRAME_ORIGINS` | *(deprecated — use `ALLOWED_ORIGINS`)*     | *(none)*            |
 
 ---
