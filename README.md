@@ -112,8 +112,8 @@ All settings live in the `.env` file. Copy `.env.example` to get started.
 
 | Variable             | Description                                                        | Default          |
 | -------------------- | ------------------------------------------------------------------ | ---------------- |
-| `DUMBLOAD_PIN`       | PIN (4–10 digits, empty = no PIN)                                  | *(none)*         |
-| `DUMBLOAD_AUTH_MODE` | `pin`, `passkey`, or `both`                                        | `both`           |
+| `DUMBLOAD_PIN`       | PIN (4–10 digits, empty = no PIN; 8–10 digits recommended)         | *(none)*         |
+| `DUMBLOAD_AUTH_MODE` | `pin`, `passkey`, or `both`                                        | `pin`            |
 | `SESSION_TIMEOUT`    | Session timeout in seconds (`instant`/`0` = browser-session only)  | `28800` (8h)     |
 | `DUMBLOAD_RP_ID`     | WebAuthn Relying Party ID override                                 | hostname of BASE_URL |
 | `DUMBLOAD_RP_NAME`   | WebAuthn Relying Party name                                        | `DumbLoad`       |
@@ -213,7 +213,9 @@ TRUST_PROXY=true
 - Session tokens (HTTP-only, `SameSite=strict` cookies) with configurable timeout
 - Role separation: guest sessions can only upload, never list/download/delete files or reach the admin
 - Guest PINs stored as scrypt hashes only (never readable again after creation)
-- IP-based rate limiting + lockout (defends brute force, spoofing-safe)
+- IP-based PIN rate limiting (5 attempts per 15 minutes, spoofing-safe)
+- Progressive brute-force lockout shared by master and guest PINs: after 5 failed attempts the IP is locked for 15 minutes, then 30 minutes, 1 hour, 2 hours, 4 hours, 8 hours, 16 hours and finally 24 hours; a successful login resets the escalation and `429` responses include `Retry-After`
+- **PIN strength note:** a 5-digit PIN has only 100,000 combinations. Per-IP lockouts stop a single attacker, but distributed botnets can still guess short PINs over time — use an 8–10 digit PIN and/or passkeys (guest PINs share the master PIN length).
 - Path-traversal protection on all file operations
 - Filename sanitization + extension filtering
 - WebAuthn credential counter tracking (anti-replay)

@@ -61,6 +61,20 @@ const pinVerifyLimiter = createLimiter({
   legacyHeaders: false,
   // Use secure IP extraction to prevent header spoofing
   keyGenerator: (req) => getClientIp(req),
+  // Include Retry-After and a human-readable wait time on 429 responses
+  handler: (req, res, next, options) => {
+    const resetTime = req.rateLimit && req.rateLimit.resetTime;
+    const resetMs = resetTime ? new Date(resetTime).getTime() : NaN;
+    const retryAfterSeconds = Number.isFinite(resetMs)
+      ? Math.max(1, Math.ceil((resetMs - Date.now()) / 1000))
+      : Math.ceil(options.windowMs / 1000);
+    const retryAfterMinutes = Math.max(1, Math.ceil(retryAfterSeconds / 60));
+
+    res.set('Retry-After', String(retryAfterSeconds));
+    res.status(options.statusCode).json({
+      error: `Too many PIN verification attempts. Please try again in ${retryAfterMinutes} minute${retryAfterMinutes === 1 ? '' : 's'}.`
+    });
+  },
   // Apply strict rate limiting only to PIN verification, not status/health checks
   // (these are handled by the more permissive pinStatusLimiter)
   skip: (req) => {
