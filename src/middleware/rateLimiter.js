@@ -28,11 +28,7 @@ const initUploadLimiter = createLimiter({
   standardHeaders: true,
   legacyHeaders: false,
   // Use secure IP extraction to prevent header spoofing
-  keyGenerator: (req) => getClientIp(req),
-  // Skip rate limiting for chunk uploads within an existing batch
-  skip: (req) => {
-    return req.headers['x-batch-id'] !== undefined;
-  }
+  keyGenerator: (req) => getClientIp(req)
 });
 
 /**
