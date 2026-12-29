@@ -32,20 +32,6 @@ The admin sees the **Guest PINs** management (create, list, revoke, upload log) 
 | `GUEST_PIN_MAX_TOTAL_MB_DEFAULT` | Default total quota in MB | `500` |
 | `GUEST_PIN_PREFIX` | Folder name prefix | `guest` |
 | `GUEST_SESSION_TIMEOUT` | Guest session lifetime (seconds) | `14400` (4h) |
-| `CLAMAV_SCAN_ENABLED` | `off`, `guest`, or `all` | `off` |
-| `CLAMAV_HOST` / `CLAMAV_PORT` | clamd address (TCP) | `127.0.0.1` / `3310` |
-| `CLAMAV_TIMEOUT_MS` | Scan timeout | `30000` |
-| `CLAMAV_FAIL_OPEN` | Accept upload when clamd is down (`true`) / reject (`false`) | `true` |
-| `VIRUSTOTAL_ENABLED` | Extra VirusTotal engine (all uploads) | `false` |
-| `VIRUSTOTAL_API_KEY` | VirusTotal API key (required when enabled) | *(empty)* |
-| `VIRUSTOTAL_UPLOAD_UNKNOWN` | Upload unknown-hash files (public in free tier!) | `false` |
-| `VIRUSTOTAL_MAX_FILE_SIZE` | Upload limit in MB (free tier: 32); hash lookups work for any size | `32` |
-| `VIRUSTOTAL_MIN_MALICIOUS_ENGINES` | Malicious engine count that counts as infected | `3` |
-
-> **VirusTotal privacy note:** the default strategy sends **only the SHA-256
-> hash** for a lookup - no file content ever leaves the server. Only with
-> `VIRUSTOTAL_UPLOAD_UNKNOWN=true` are unknown files uploaded (public samples
-> in the free tier). This is an explicit admin decision.
 
 The feature is **optional**: without `GUEST_PIN_ENABLED=true` nothing changes.
 
@@ -122,52 +108,18 @@ New file: `src/utils/guestPins.js`
   - PIN not active -> 403 "PIN used up or invalid",
   - `maxUploads` reached -> 403,
   - `totalBytes + size > maxTotalBytes` -> 413.
-- Usage is booked only **after a successful, scan-approved, fully finished upload** (`recordGuestUpload`).
+- Usage is booked only **after a successful, fully finished upload** (`recordGuestUpload`).
 - `.partial` files and metadata stay in `uploadDir/.metadata`; the `uploadId` is random, guest folders prevent collisions.
 
 ---
 
-## 6. Malware scanning (hybrid: ClamAV optional + VirusTotal hash-first)
-
-### 6a. ClamAV (`src/services/clamav.js`, optional)
-
-- No npm dependency: thin client against clamd over TCP using the `INSTREAM` protocol (`net.Socket`).
-- Runs **synchronously** after finalization:
-  1. stream the file to clamd,
-  2. parse `OK` / `FOUND` / `ERROR`,
-  3. `FOUND` -> delete the file, reject the upload ("File rejected (malware detected)"),
-  4. clamd unreachable -> `CLAMAV_FAIL_OPEN` decides accept (warn) vs reject.
-- Scope via `CLAMAV_SCAN_ENABLED`: `off` (default), `guest`, `all`.
-
-### 6b. VirusTotal (`src/services/virustotal.js`)
-
-- Optional extra engine for **all** uploads when `VIRUSTOTAL_ENABLED=true`.
-- **Hash-first strategy (privacy-safe):**
-  1. compute the local **SHA-256** hash (streamed),
-  2. `GET /api/v3/files/<hash>` lookup - only the hash is sent,
-  3. known hash -> instant verdict (`clean` / `infected`); infected files are deleted afterwards,
-  4. unknown hash (404) -> marked **"not analyzed"**, unless `VIRUSTOTAL_UPLOAD_UNKNOWN=true` (then uploaded; that path is limited by `VIRUSTOTAL_MAX_FILE_SIZE` and rate limits).
-- Free-tier rate limits (4 req/min): sliding-window queue; if no slot is available the scan is skipped, never blocking uploads.
-- Verdicts update the guest upload log (`vt-ok`, `vt-found`, `vt-unknown`, `vt-skipped`, `vt-error`); infected uploads are deleted and the log entry removed.
-
-### 6c. Interaction
-
-| Situation | Behavior |
-| --- | --- |
-| ClamAV `FOUND` | Upload rejected, file deleted (VirusTotal is not even asked) |
-| ClamAV `OK` or disabled, VT hash known | Upload confirmed; background verdict lands in the upload log |
-| ClamAV `OK` or disabled, VT hash unknown, upload disabled | Upload confirmed, status "VT: not analyzed" |
-| clamd down (`FAIL_OPEN=true`), VT active | Upload confirmed, VT is the only check |
-
----
-
-## 7. Admin UI (upload page modal)
+## 6. Admin UI (upload page modal)
 
 - Button top-left (like the theme toggle), visible only for `role: admin` sessions when the feature is enabled (server-side flag `{{GUEST_PIN_ADMIN}}`).
 - Modal with:
   - **Create**: TTL, max uploads, max MB -> "Create Guest PIN". The response shows the **once-only PIN** with a copy button.
   - **List**: per PIN - status (active / expired / used up / revoked), created, expires, usage (`uploads x/y`, `size a/b`), guest name, last upload.
-  - **Upload log**: per PIN expandable - file, size, time, scan status.
+  - **Upload log**: per PIN expandable - file, size, time.
   - **Revoke**: sets `revoked: true`.
   - The list polls every 10s while the modal is open (acts as the in-app notification).
   - The once-only PIN display is hidden again when the modal is closed.
@@ -175,7 +127,7 @@ New file: `src/utils/guestPins.js`
 
 ---
 
-## 8. Security measures
+## 7. Security measures
 
 - Guest PINs stored **only as scrypt hashes**; never shown again after creation.
 - Same-length PINs + generic error message -> no external distinction between master/guest PINs.
@@ -183,41 +135,36 @@ New file: `src/utils/guestPins.js`
 - RBAC: guest sessions can only reach `/api/upload/**` (never file list/downloads/admin).
 - Quota + max uploads per PIN limit the blast radius.
 - Path sanitization + `isPathWithinUploadDir` for all guest paths (incl. symlink escape).
-- VirusTotal hash-only by default: no file content leaves the server for known files.
 
-## 9. Deliberately NOT included (v1)
+## 8. Deliberately NOT included (v1)
 
 - Auto-delete/retention of guest files (decision: keep them forever).
 - Apprise notifications for guests (admin UI replaces them).
 - "Upload count" per multi-chunk file counts as 1 (booked after finalization).
 
-## 10. Affected files
+## 9. Affected files
 
 | File | Change |
 | --- | --- |
 | `src/config/index.js` | new env vars + validation |
 | `src/utils/guestPins.js` | **new** - store, generation, verification, cleanup |
-| `src/services/clamav.js` | **new** - clamd client (INSTREAM) |
-| `src/services/virustotal.js` | **new** - hash-first VT client + optional upload fallback |
 | `src/routes/auth.js` | `verify-pin` guest detection, `guest-verify`, status extension |
 | `src/routes/guestPins.js` | **new** - admin CRUD + upload log |
 | `src/utils/session.js` | `role`/`guestId` in sessions + guest TTL |
 | `src/middleware/security.js` | `requireAuth({ allowGuest })`, guest restriction |
-| `src/routes/upload.js` | guest folder, quota checks, scan hook, usage booking |
+| `src/routes/upload.js` | guest folder, quota checks, usage booking |
 | `src/app.js` | routes, `{{GUEST_PIN_ADMIN}}` template flag |
 | `public/login.html` | shared PIN field + name prompt |
 | `public/index.html` | guest PIN management modal + top-left button |
 | `public/admin.html` | reverted to passkey-only management |
-| `test/` | guest auth, quota, expiry, scan rejection, path safety |
+| `test/` | guest auth, quota, expiry, path safety |
 | `.env.example` / `README.md` | documentation |
 
-## 11. Implementation order
+## 10. Implementation order
 
 1. Config + `guestPins.js` (store, generation, verification) + unit tests
 2. Session/RBAC (`role`, `requireAuth({ allowGuest })`)
 3. Auth: `verify-pin` guest detection + `guest-verify` + login UI
 4. Upload: guest folder + quota + usage booking
-5. ClamAV service + scan hook (`off`/`guest`/`all`)
-6. VirusTotal hash-first service + background scan hook
-7. Admin CRUD + upload-page modal + polling
-8. Integration tests, `.env.example`, README
+5. Admin CRUD + upload-page modal + polling
+6. Integration tests, `.env.example`, README

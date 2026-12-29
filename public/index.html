@@ -250,9 +250,6 @@
             font-style: italic;
             padding: 0.4rem 0;
         }
-        .scan-ok { color: #4CAF50; }
-        .scan-found { color: var(--danger-color); font-weight: 600; }
-        .scan-warn { color: #ff9800; }
         @media (max-width: 640px) {
             .guest-form {
                 grid-template-columns: 1fr;
@@ -1937,32 +1934,6 @@
             revoked: 'revoked',
         };
 
-        const guestScanLabel = (scanStatus, vtStatus) => {
-            const parts = [];
-            const addClamav = (status) => {
-                if (!status || status === 'ok' || status === 'clamav-ok') parts.push('<span class="scan-ok">ClamAV: clean</span>');
-                else if (status === 'clamav-found') parts.push('<span class="scan-found">ClamAV: INFECTED (deleted)</span>');
-                else if (status === 'clamav-error') parts.push('<span class="scan-warn">ClamAV: error</span>');
-                else if (status === 'clamav-skipped' || status === 'skipped') parts.push('<span class="scan-warn">ClamAV: not scanned</span>');
-                else parts.push('<span class="scan-warn">' + guestEscapeHtml(status) + '</span>');
-            };
-            const addVt = (status) => {
-                if (status === 'vt-ok') parts.push('<span class="scan-ok">VT: clean</span>');
-                else if (status === 'vt-found') parts.push('<span class="scan-found">VT: INFECTED (deleted)</span>');
-                else if (status === 'vt-unknown') parts.push('<span class="scan-warn">VT: not analyzed</span>');
-                else if (status === 'vt-skipped') parts.push('<span class="scan-warn">VT: skipped</span>');
-                else if (status === 'vt-error') parts.push('<span class="scan-warn">VT: error</span>');
-            };
-            if (typeof scanStatus === 'string' && scanStatus.startsWith('vt-')) {
-                // Legacy records stored the VT status directly in scanStatus
-                addVt(scanStatus);
-            } else {
-                addClamav(scanStatus);
-                addVt(vtStatus);
-            }
-            return parts.join(' ');
-        };
-
         const guestEscapeHtml = (text) => {
             const div = document.createElement('div');
             div.textContent = text;
@@ -2086,9 +2057,9 @@
                 } else {
                     const rows = uploads.map(u => {
                         const time = new Date(u.at).toLocaleString();
-                        return `<tr><td>${guestEscapeHtml(u.filename)}</td><td>${guestFormatBytes(u.size)}</td><td>${time}</td><td>${guestScanLabel(u.scanStatus, u.vtStatus)}</td></tr>`;
+                        return `<tr><td>${guestEscapeHtml(u.filename)}</td><td>${guestFormatBytes(u.size)}</td><td>${time}</td></tr>`;
                     }).join('');
-                    logDiv.innerHTML = `<table><thead><tr><th>File</th><th>Size</th><th>Time</th><th>Scan</th></tr></thead><tbody>${rows}</tbody></table>`;
+                    logDiv.innerHTML = `<table><thead><tr><th>File</th><th>Size</th><th>Time</th></tr></thead><tbody>${rows}</tbody></table>`;
                 }
                 logDiv.classList.add('open');
                 if (btn) btn.textContent = `Upload-Log (${uploads.length})`;

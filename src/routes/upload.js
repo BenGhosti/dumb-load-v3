@@ -20,8 +20,6 @@ const {
   reserveGuestUpload,
   releaseGuestUpload,
 } = require('../utils/guestPins');
-const { shouldScanClamav, runClamavScan } = require('../services/clamav');
-const { queueVirusTotalScan } = require('../services/virustotal');
 const { sendNotification } = require('../services/notifications');
 const { isDemoMode } = require('../utils/demoMode');
 const { initUploadLimiter, chunkUploadLimiter } = require('../middleware/rateLimiter');
@@ -98,57 +96,26 @@ function buildGuestFolderName(guestRecord) {
 
 /**
  * Run the post-finalization pipeline for a completed upload:
- * ClamAV scan (if in scope), guest quota accounting, notification,
- * and optional VirusTotal background scan.
+ * guest quota accounting and notification.
  * @param {Object} metadata - Upload metadata (filePath, fileSize, guestId, ...)
- * @returns {Promise<{ok: boolean, scanStatus?: string, reason?: string}>}
+ * @returns {Promise<{ok: boolean, reason?: string}>}
  */
 async function handleCompletedUpload(metadata) {
-  let scanStatus = 'clamav-skipped';
-  if (shouldScanClamav(!!metadata.guestId)) {
-    const scanResult = await runClamavScan(metadata.filePath);
-    scanStatus = scanResult.status;
-    if (!scanResult.ok) {
-      await fs.unlink(metadata.filePath).catch(() => {});
-      if (metadata.guestId) releaseGuestUpload(metadata.guestId, metadata.uploadId);
-      logger.warn(`Upload ${metadata.uploadId} rejected after ClamAV scan (${scanResult.signature || scanResult.error})`);
-      return {
-        ok: false,
-        scanStatus,
-        reason: scanResult.status === 'clamav-found' ? 'malware' : 'scan-error',
-      };
-    }
-    if (scanStatus === 'clamav-ok') {
-      logger.info(`ClamAV: ${metadata.originalFilename} is clean`);
-    }
-  }
-
-  let uploadLogId = null;
   if (metadata.guestId) {
     const entry = await recordGuestUpload(metadata.guestId, metadata.fileSize, {
       filename: metadata.originalFilename,
-      scanStatus,
     }, metadata.uploadId);
     if (!entry) {
       // Guest PIN was revoked/expired/used up while the upload was running
       await fs.unlink(metadata.filePath).catch(() => {});
       logger.warn(`Upload ${metadata.uploadId} rejected: guest PIN ${metadata.guestId} is no longer active`);
-      return { ok: false, scanStatus, reason: 'guest-inactive' };
+      return { ok: false, reason: 'guest-inactive' };
     }
-    uploadLogId = entry.id;
   } else {
     sendNotification(metadata.originalFilename, metadata.fileSize, config);
   }
 
-  queueVirusTotalScan({
-    filePath: metadata.filePath,
-    filename: metadata.originalFilename,
-    isGuest: !!metadata.guestId,
-    guestId: metadata.guestId || null,
-    uploadLogId,
-  });
-
-  return { ok: true, scanStatus };
+  return { ok: true };
 }
 
 // --- Helper Functions for Metadata ---
@@ -466,12 +433,7 @@ router.post('/init', initUploadLimiter, async (req, res) => {
         const completed = await handleCompletedUpload(metadata);
         await deleteUploadMetadata(uploadId); // Clean up metadata since it's done
         if (!completed.ok) {
-          const message = completed.reason === 'malware'
-            ? 'File rejected (malware detected)'
-            : completed.reason === 'guest-inactive'
-              ? 'Upload not allowed: guest PIN is no longer active'
-              : 'File could not be scanned - upload rejected';
-          return res.status(400).json({ error: message });
+          return res.status(400).json({ error: 'Upload not allowed: guest PIN is no longer active' });
         }
       } catch (writeErr) {
         logger.error(`Failed to create zero-byte file ${finalFilePath}: ${writeErr.message}`);
@@ -616,15 +578,10 @@ router.post('/chunk/:uploadId', chunkUploadLimiter, express.raw({
       try {
         await fs.rename(metadata.partialFilePath, metadata.filePath);
         const completed = await handleCompletedUpload(metadata);
-        await deleteUploadMetadata(uploadId); // Clean up metadata file AFTER successful rename/scan
+        await deleteUploadMetadata(uploadId); // Clean up metadata file AFTER successful rename
         if (!completed.ok) {
-          logger.warn(`Upload ${uploadId} rejected after scan (${completed.scanStatus})`);
-          const message = completed.reason === 'malware'
-            ? 'File rejected (malware detected)'
-            : completed.reason === 'guest-inactive'
-              ? 'Upload not allowed: guest PIN is no longer active'
-              : 'File could not be scanned - upload rejected';
-          return res.status(400).json({ error: message });
+          logger.warn(`Upload ${uploadId} rejected: guest PIN is no longer active`);
+          return res.status(400).json({ error: 'Upload not allowed: guest PIN is no longer active' });
         }
         logger.success(`Upload completed and finalized: ${metadata.originalFilename} as ${metadata.filePath} (${metadata.fileSize} bytes)`);
       } catch (renameErr) {
