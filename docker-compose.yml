@@ -23,15 +23,28 @@
             UPLOAD_DIR: /app/uploads
             DUMBLOAD_CONFIG_DIR: /app/config
             HOME: /tmp
+            # The clamav service below is reachable by its service name on the
+            # compose network. This overrides CLAMAV_HOST from .env (127.0.0.1
+            # would point to the dumbload container itself). If you use an
+            # external clamd instead, change this and remove the clamav service.
+            CLAMAV_HOST: clamav
 
     # Optional malware scanner (clamd). Enable with:
     #   CLAMAV_SCAN_ENABLED=all|guest
-    #   CLAMAV_HOST=clamav
     #   CLAMAV_PORT=3310
+    # CLAMAV_HOST is set to "clamav" in the dumbload service above.
     clamav:
         image: clamav/clamav:stable
         container_name: dumbload-clamav
         restart: unless-stopped
+        environment:
+            # DumbLoad allows uploads up to 1 GB by default; ClamAV's built-in
+            # limits (25-100 MB) would reject larger scans with "size limit
+            # exceeded". Raise CLAMAV_STREAM_MAX_LENGTH if you increase
+            # MAX_FILE_SIZE above 2 GB.
+            CLAMD_CONF_StreamMaxLength: ${CLAMAV_STREAM_MAX_LENGTH:-2048M}
+            CLAMD_CONF_MaxFileSize: ${CLAMAV_STREAM_MAX_LENGTH:-2048M}
+            CLAMD_CONF_MaxScanSize: ${CLAMAV_STREAM_MAX_LENGTH:-2048M}
         volumes:
             # Persistent virus definitions (freshclam downloads)
             - ${APP_DATA_PATH:-/mnt/user/appdata/dumbload}/clamav:/var/lib/clamav

@@ -104,7 +104,7 @@ function buildGuestFolderName(guestRecord) {
  * @returns {Promise<{ok: boolean, scanStatus?: string, reason?: string}>}
  */
 async function handleCompletedUpload(metadata) {
-  let scanStatus = 'ok';
+  let scanStatus = 'clamav-skipped';
   if (shouldScanClamav(!!metadata.guestId)) {
     const scanResult = await runClamavScan(metadata.filePath);
     scanStatus = scanResult.status;
@@ -117,6 +117,9 @@ async function handleCompletedUpload(metadata) {
         scanStatus,
         reason: scanResult.status === 'clamav-found' ? 'malware' : 'scan-error',
       };
+    }
+    if (scanStatus === 'clamav-ok') {
+      logger.info(`ClamAV: ${metadata.originalFilename} is clean`);
     }
   }
 

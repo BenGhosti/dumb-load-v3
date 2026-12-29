@@ -137,18 +137,18 @@ All settings live in the `.env` file. Copy `.env.example` to get started.
 | Variable                        | Description                                                        | Default         |
 | ------------------------------- | ------------------------------------------------------------------ | --------------- |
 | `CLAMAV_SCAN_ENABLED`           | `off`, `guest` (only guest uploads), or `all` (every upload)       | `off`           |
-| `CLAMAV_HOST` / `CLAMAV_PORT`   | clamd address                                                      | `127.0.0.1`/`3310` |
-| `CLAMAV_TIMEOUT_MS`             | Scan timeout                                                       | `30000`         |
-| `CLAMAV_FAIL_OPEN`              | Accept upload when clamd is down (`true`) or reject (`false`)      | `true`          |
+| `CLAMAV_HOST` / `CLAMAV_PORT`   | clamd address (`docker-compose.yml` forces `clamav` for Docker)    | `127.0.0.1`/`3310` |
+| `CLAMAV_STREAM_MAX_LENGTH`      | Max scan stream size for the compose ClamAV service (e.g. `2048M`) | `2048M`         |
+| `CLAMAV_TIMEOUT_MS`             | Scan timeout (idle)                                                | `120000`        |
+| `CLAMAV_FAIL_OPEN`              | Accept upload when clamd is down (`true`) or reject (`false`)      | `false`         |
 | `VIRUSTOTAL_ENABLED`            | Extra VirusTotal scan (background, all uploads)                    | `false`         |
 | `VIRUSTOTAL_API_KEY`            | Comma-separated API keys; next key is used automatically when one hits its rate limit | *(none)* |
 | `VIRUSTOTAL_MAX_FILE_SIZE`      | Max file size for VT scans in MB (free tier: 32)                   | `32`            |
 | `VIRUSTOTAL_MIN_MALICIOUS_ENGINES` | Malicious engine count that counts as infected                  | `3`             |
-
-| `VIRUSTOTAL_UPLOAD_UNKNOWN` | Upload unknown-hash files for analysis (see warning)              | `false`          |
+| `VIRUSTOTAL_UPLOAD_UNKNOWN`     | Upload unknown-hash files for analysis (see warning)               | `false`         |
 
 > **VirusTotal privacy note:** by default only the file's **SHA-256 hash** is
-> sent for a lookup — no file content ever leaves your server. Only if
+> sent for a lookup - no file content ever leaves your server. Only if
 > `VIRUSTOTAL_UPLOAD_UNKNOWN=true` are unknown files uploaded for analysis; in
 > the free tier those samples are **public**.
 
@@ -189,8 +189,10 @@ Guest PINs:
 
 ## 🦠 Malware scanning (optional)
 
-- **ClamAV** (`CLAMAV_SCAN_ENABLED=guest|all`) scans synchronously; infected files are deleted and the upload is rejected. `CLAMAV_FAIL_OPEN` decides what happens if clamd is unreachable.
-- **VirusTotal** (`VIRUSTOTAL_ENABLED=true`) runs as an extra engine in the background and never blocks uploads. It first computes the local **SHA-256 hash** and looks it up on VirusTotal — no file content leaves the server. Unknown hashes are marked *not analyzed* unless `VIRUSTOTAL_UPLOAD_UNKNOWN=true` (then they are uploaded; only that upload path is limited by `VIRUSTOTAL_MAX_FILE_SIZE` and the rate limit). If a verdict comes back infected, the file is deleted afterwards.
+- **ClamAV** (`CLAMAV_SCAN_ENABLED=guest|all`) is the primary scanner and scans synchronously; infected files are deleted and the upload is rejected. If clamd is unreachable, uploads are rejected by default (`CLAMAV_FAIL_OPEN=false`); set `CLAMAV_FAIL_OPEN=true` only if you prefer accepting unscanned files over failed uploads.
+- **Docker Compose:** the bundled `clamav` service is reachable as `clamav:3310`; `docker-compose.yml` sets `CLAMAV_HOST=clamav` and raises `StreamMaxLength`/`MaxFileSize`/`MaxScanSize` to 2 GB so large uploads work. The first start downloads the virus signatures (a few minutes, ~300 MB) - check progress with `docker compose logs -f clamav` and `docker exec dumbload-clamav clamdcheck.sh` (`Clamd is up`). ClamAV needs ~1-2 GB RAM.
+- **Troubleshooting:** on startup DumbLoad probes clamd and logs a clear warning if it is unreachable (including a hint when `CLAMAV_HOST` points to localhost inside a container). In the guest upload log ClamAV and VirusTotal results are shown separately, including `ClamAV: not scanned` when the scope excludes a file.
+- **VirusTotal** (`VIRUSTOTAL_ENABLED=true`) runs as an extra engine in the background and never blocks uploads. It first computes the local **SHA-256 hash** and looks it up on VirusTotal — no file content leaves the server. VirusTotal can only judge files it has already seen before, so unknown hashes are marked *not analyzed* (`VIRUSTOTAL_UPLOAD_UNKNOWN=true` uploads them for a fresh analysis; limited by `VIRUSTOTAL_MAX_FILE_SIZE`, the 4 lookups/min free-tier rate limit and the fact that free-tier uploads become **public**). If a verdict comes back infected, the file is deleted afterwards and the guest upload log keeps the verdict with the quota refunded.
 
 ---
 

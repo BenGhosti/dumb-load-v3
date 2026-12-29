@@ -394,13 +394,16 @@ const config = {
   clamavHost: process.env.CLAMAV_HOST || '127.0.0.1',
   clamavPort: parseInt(process.env.CLAMAV_PORT || '3310', 10) || 3310,
   /**
-   * Scan timeout in ms (default: 30000)
+   * Scan timeout in ms (default: 120000). Idle timeout: resets on activity,
+   * so large uploads can stream while clamd still gets time to scan them.
    */
-  clamavTimeoutMs: parseInt(process.env.CLAMAV_TIMEOUT_MS || '30000', 10) || 30000,
+  clamavTimeoutMs: parseInt(process.env.CLAMAV_TIMEOUT_MS || '120000', 10) || 120000,
   /**
    * true = accept upload when clamd is unreachable (with warning), false = reject
+   * Default is fail-closed so a broken/misconfigured scanner cannot silently
+   * let uploads through unscanned.
    */
-  clamavFailOpen: process.env.CLAMAV_FAIL_OPEN !== 'false',
+  clamavFailOpen: process.env.CLAMAV_FAIL_OPEN === 'true',
   /**
    * Optional VirusTotal scan as additional engine (applies to ALL uploads)
    */
@@ -505,6 +508,9 @@ function validateConfig() {
 
   if (config.clamavScanEnabled !== 'off') {
     logger.info(`ClamAV scanning enabled (scope: ${config.clamavScanEnabled}) - clamd at ${config.clamavHost}:${config.clamavPort}`);
+    if (config.clamavFailOpen) {
+      logger.warn('ClamAV: CLAMAV_FAIL_OPEN=true - uploads will be ACCEPTED UNSCANNED if clamd is unreachable');
+    }
   }
   
   if (config.nodeEnv === 'production') {

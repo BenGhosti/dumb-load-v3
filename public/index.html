@@ -1937,16 +1937,30 @@
             revoked: 'revoked',
         };
 
-        const guestScanLabel = (status) => {
-            if (!status || status === 'ok' || status === 'clamav-ok') return '<span class="scan-ok">ClamAV: clean</span>';
-            if (status === 'clamav-found') return '<span class="scan-found">ClamAV: INFECTED (deleted)</span>';
-            if (status === 'clamav-error') return '<span class="scan-warn">ClamAV: error</span>';
-            if (status === 'vt-ok') return '<span class="scan-ok">VT: clean</span>';
-            if (status === 'vt-found') return '<span class="scan-found">VT: INFECTED (deleted)</span>';
-            if (status === 'vt-unknown') return '<span class="scan-warn">VT: not analyzed</span>';
-            if (status === 'vt-skipped') return '<span class="scan-warn">VT: skipped</span>';
-            if (status === 'vt-error') return '<span class="scan-warn">VT: error</span>';
-            return '<span class="scan-warn">' + status + '</span>';
+        const guestScanLabel = (scanStatus, vtStatus) => {
+            const parts = [];
+            const addClamav = (status) => {
+                if (!status || status === 'ok' || status === 'clamav-ok') parts.push('<span class="scan-ok">ClamAV: clean</span>');
+                else if (status === 'clamav-found') parts.push('<span class="scan-found">ClamAV: INFECTED (deleted)</span>');
+                else if (status === 'clamav-error') parts.push('<span class="scan-warn">ClamAV: error</span>');
+                else if (status === 'clamav-skipped' || status === 'skipped') parts.push('<span class="scan-warn">ClamAV: not scanned</span>');
+                else parts.push('<span class="scan-warn">' + guestEscapeHtml(status) + '</span>');
+            };
+            const addVt = (status) => {
+                if (status === 'vt-ok') parts.push('<span class="scan-ok">VT: clean</span>');
+                else if (status === 'vt-found') parts.push('<span class="scan-found">VT: INFECTED (deleted)</span>');
+                else if (status === 'vt-unknown') parts.push('<span class="scan-warn">VT: not analyzed</span>');
+                else if (status === 'vt-skipped') parts.push('<span class="scan-warn">VT: skipped</span>');
+                else if (status === 'vt-error') parts.push('<span class="scan-warn">VT: error</span>');
+            };
+            if (typeof scanStatus === 'string' && scanStatus.startsWith('vt-')) {
+                // Legacy records stored the VT status directly in scanStatus
+                addVt(scanStatus);
+            } else {
+                addClamav(scanStatus);
+                addVt(vtStatus);
+            }
+            return parts.join(' ');
         };
 
         const guestEscapeHtml = (text) => {
@@ -2072,7 +2086,7 @@
                 } else {
                     const rows = uploads.map(u => {
                         const time = new Date(u.at).toLocaleString();
-                        return `<tr><td>${guestEscapeHtml(u.filename)}</td><td>${guestFormatBytes(u.size)}</td><td>${time}</td><td>${guestScanLabel(u.scanStatus)}</td></tr>`;
+                        return `<tr><td>${guestEscapeHtml(u.filename)}</td><td>${guestFormatBytes(u.size)}</td><td>${time}</td><td>${guestScanLabel(u.scanStatus, u.vtStatus)}</td></tr>`;
                     }).join('');
                     logDiv.innerHTML = `<table><thead><tr><th>File</th><th>Size</th><th>Time</th><th>Scan</th></tr></thead><tbody>${rows}</tbody></table>`;
                 }

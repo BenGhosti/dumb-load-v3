@@ -17,7 +17,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const { config } = require('../config');
 const logger = require('../utils/logger');
-const { updateGuestUploadScanStatus, removeGuestUpload } = require('../utils/guestPins');
+const { updateGuestUploadScanStatus, refundGuestUploadQuota } = require('../utils/guestPins');
 
 const VT_BASE = 'https://www.virustotal.com/api/v3';
 const MAX_POLLS = 10;
@@ -338,11 +338,12 @@ function queueVirusTotalScan(ctx) {
 
     if (result.status === 'found') {
       logger.warn(`VirusTotal: deleting infected upload ${ctx.filePath}`);
-      fs.promises.unlink(ctx.filePath).catch(err => {
+      await fs.promises.unlink(ctx.filePath).catch(err => {
         logger.error(`VirusTotal: failed to delete infected file ${ctx.filePath}: ${err.message}`);
       });
       if (ctx.isGuest && ctx.guestId && ctx.uploadLogId) {
-        await removeGuestUpload(ctx.guestId, ctx.uploadLogId).catch(() => {});
+        // Keep the log entry (showing the VT verdict) but refund the quota.
+        await refundGuestUploadQuota(ctx.guestId, ctx.uploadLogId).catch(() => {});
       }
     }
   };
