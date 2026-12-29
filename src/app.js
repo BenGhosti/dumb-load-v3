@@ -22,6 +22,7 @@ const { injectDemoBanner, demoMiddleware } = require('./utils/demoMode');
 const { originValidationMiddleware, getCorsOptions } = require('./middleware/cors');
 const { loadPasskeys } = require('./services/passkeyStore');
 const { isGuestFeatureEnabled } = require('./utils/guestPins');
+const { logClamdStartupStatus } = require('./services/clamav');
 
 // Create Express app
 const app = express();
@@ -325,6 +326,14 @@ async function initialize() {
     logger.info(`Auto upload is ${config.autoUpload ? 'enabled' : 'disabled'}`);
     if (config.appriseUrl) {
       logger.info('Apprise notifications enabled');
+    }
+
+    // Probe clamd once in the background so a misconfigured/unreachable
+    // scanner is visible in the logs early (never blocks startup).
+    if (config.clamavScanEnabled !== 'off') {
+      logClamdStartupStatus().catch(err => {
+        logger.error(`ClamAV startup check failed: ${err.message}`);
+      });
     }
     
     // After initializing demo middleware

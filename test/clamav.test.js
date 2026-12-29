@@ -29,7 +29,7 @@ const http = require('node:http');
 const net = require('node:net');
 
 const { app, initialize } = require('../src/app');
-const { runClamavScan, scanFile } = require('../src/services/clamav');
+const { runClamavScan, scanFile, pingClamd } = require('../src/services/clamav');
 const { pinVerifyLimiter } = require('../src/middleware/rateLimiter');
 
 // NOTE: we deliberately do NOT write the real EICAR string to disk here -
@@ -38,22 +38,58 @@ const INFECTED_MARKER = 'MALWARE-TEST-MARKER';
 const INFECTED_CONTENT = 'X5O!P%@AP[4\\PZX54(P^)7CC)7}$' + INFECTED_MARKER + '!$H+H*';
 
 /**
- * Fake clamd: reads INSTREAM chunks and replies based on file content.
+ * Fake clamd: implements PING and INSTREAM framing, replies based on content.
  */
 function startFakeClamd() {
   const sockets = new Set();
   const server = net.createServer((socket) => {
     sockets.add(socket);
+    let buffer = Buffer.alloc(0);
+    let mode = null;
     let received = Buffer.alloc(0);
+
     socket.on('data', (chunk) => {
-      received = Buffer.concat([received, chunk]);
-      // INSTREAM: a 4-byte zero length chunk marks the end
-      if (received.length >= 4) {
-        const tail = received.subarray(received.length - 4);
-        if (tail.equals(Buffer.alloc(4))) {
-          const infected = received.includes(Buffer.from(INFECTED_MARKER));
-          socket.write(infected ? 'stream: Eicar-Test-Signature FOUND\0' : 'stream: OK\0');
-          socket.end();
+      buffer = Buffer.concat([buffer, chunk]);
+
+      if (mode === null) {
+        const nul = buffer.indexOf(0);
+        if (nul === -1) return;
+        const command = buffer.subarray(0, nul).toString('utf8');
+        buffer = buffer.subarray(nul + 1);
+        if (command === 'zPING') {
+          socket.write('PONG\0');
+          return;
+        }
+        if (command === 'zINSTREAM') {
+          mode = 'instream';
+        } else {
+          socket.write('UNKNOWN COMMAND\0');
+          return;
+        }
+      }
+
+      if (mode === 'instream') {
+        while (buffer.length >= 4) {
+          const size = buffer.readUInt32BE(0);
+          if (size === 0) {
+            mode = 'done';
+            if (received.includes(Buffer.from('CLOSE_WITHOUT_REPLY'))) {
+              socket.destroy();
+              return;
+            }
+            if (received.includes(Buffer.from('FORCE_ERROR_MARKER'))) {
+              socket.write('stream: INSTREAM size limit exceeded. ERROR\0');
+            } else if (received.includes(Buffer.from(INFECTED_MARKER))) {
+              socket.write('stream: Eicar-Test-Signature FOUND\0');
+            } else {
+              socket.write('stream: OK\0');
+            }
+            socket.end();
+            return;
+          }
+          if (buffer.length < 4 + size) break;
+          received = Buffer.concat([received, buffer.subarray(4, 4 + size)]);
+          buffer = buffer.subarray(4 + size);
         }
       }
     });
@@ -155,6 +191,43 @@ describe('ClamAV scan service (fake clamd)', () => {
     fs.writeFileSync(tmpFile, 'content');
     const result = await scanFile(tmpFile, { host: '127.0.0.1', port: 1, timeoutMs: 500 });
     assert.strictEqual(result.status, 'error');
+  });
+
+  it('scans files larger than one stream chunk', async () => {
+    const tmpFile = path.join(UPLOAD_DIR, 'large.txt');
+    fs.writeFileSync(tmpFile, Buffer.alloc(300 * 1024, 'a'));
+    const result = await scanFile(tmpFile, { timeoutMs: 3000 });
+    assert.strictEqual(result.status, 'ok');
+  });
+
+  it('reports clamd error replies instead of hanging', async () => {
+    const tmpFile = path.join(UPLOAD_DIR, 'error-reply.txt');
+    fs.writeFileSync(tmpFile, 'FORCE_ERROR_MARKER content');
+    const timeout = new Promise((resolve) => setTimeout(() => resolve('HUNG'), 4000));
+    const result = await Promise.race([scanFile(tmpFile, { timeoutMs: 2000 }), timeout]);
+    assert.notStrictEqual(result, 'HUNG', 'scan must settle on a clamd error reply');
+    assert.strictEqual(result.status, 'error');
+    assert.match(result.error, /size limit exceeded/i);
+  });
+
+  it('reports an error when clamd closes the connection without a reply', async () => {
+    const tmpFile = path.join(UPLOAD_DIR, 'close-early.txt');
+    fs.writeFileSync(tmpFile, 'CLOSE_WITHOUT_REPLY content');
+    const timeout = new Promise((resolve) => setTimeout(() => resolve('HUNG'), 4000));
+    const result = await Promise.race([scanFile(tmpFile, { timeoutMs: 2000 }), timeout]);
+    assert.notStrictEqual(result, 'HUNG', 'scan must settle when clamd closes the connection');
+    assert.strictEqual(result.status, 'error');
+  });
+
+  it('pings clamd successfully', async () => {
+    const result = await pingClamd({ timeoutMs: 2000 });
+    assert.strictEqual(result.ok, true);
+  });
+
+  it('reports a failed ping when clamd is unreachable', async () => {
+    const result = await pingClamd({ host: '127.0.0.1', port: 1, timeoutMs: 500 });
+    assert.strictEqual(result.ok, false);
+    assert.ok(result.error);
   });
 
   it('accepts a clean guest upload (scan ok)', async () => {
