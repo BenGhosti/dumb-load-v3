@@ -52,6 +52,46 @@ app.use(cookieParser());
 app.use(express.json());
 app.use(helmet(getHelmetConfig()));
 
+/**
+ * Normalize a request path for security decisions. Express keeps `req.path`
+ * URL-encoded while `express.static` decodes and normalizes it - without this
+ * helper `/./admin.html` or `/admin%2ehtml` bypass exact string checks.
+ * @param {string} rawPath
+ * @returns {string|null} Normalized path or null on malformed encoding
+ */
+function normalizeRequestPath(rawPath) {
+  if (typeof rawPath !== 'string' || rawPath === '') return '/';
+  let decoded = rawPath;
+  // Decode repeatedly (bounded) so double-encoded dot segments cannot slip through
+  for (let i = 0; i < 3; i++) {
+    try {
+      const next = decodeURIComponent(decoded);
+      if (next === decoded) break;
+      decoded = next;
+    } catch {
+      return null;
+    }
+  }
+  let normalized = decoded.replace(/\\/g, '/');
+  normalized = path.posix.normalize(normalized);
+  if (!normalized.startsWith('/')) normalized = '/' + normalized;
+  return normalized;
+}
+
+// Normalize path early and never serve the passkey admin page directly.
+// The admin UI is only available through the configured secret admin route.
+app.use((req, res, next) => {
+  const normalizedPath = normalizeRequestPath(req.path);
+  if (!normalizedPath) {
+    return res.status(400).send('Bad request');
+  }
+  req.normalizedPath = normalizedPath;
+  if (normalizedPath === '/admin.html') {
+    return res.status(404).send('Not found');
+  }
+  next();
+});
+
 // --- AUTHENTICATION MIDDLEWARE FOR ALL PROTECTED ROUTES ---
 app.use((req, res, next) => {
   // List of paths that should be publicly accessible
@@ -76,7 +116,7 @@ app.use((req, res, next) => {
   ];
 
   // Check if the current path matches any of the public paths
-  if (publicPaths.some(path => req.path.startsWith(path))) {
+  if (publicPaths.some(publicPath => req.normalizedPath.startsWith(publicPath))) {
       return next();
   }
 
@@ -174,18 +214,20 @@ if (config.adminPath && config.adminEnabled) {
 
 // Serve static files with template variable replacement for HTML files
 app.use((req, res, next) => {
-  if (!req.path.endsWith('.html')) {
+  const reqPath = req.normalizedPath;
+
+  if (!reqPath.endsWith('.html')) {
     return next();
   }
 
   // The admin page is only served through the secret admin path -
   // never directly (this would expose the management UI location logic).
-  if (req.path === '/admin.html' || req.path === 'admin.html') {
+  if (reqPath === '/admin.html') {
     return res.status(404).send('Not found');
   }
 
   // index.html must respect authentication just like the "/" route
-  if (req.path === '/index.html' || req.path === 'index.html') {
+  if (reqPath === '/index.html') {
     const session = isValidSession(req.cookies?.DUMBLOAD_SESSION);
     const hasValidSession = !!session;
     const hasValidPinCookie = config.authMode !== 'passkey' &&
@@ -198,10 +240,10 @@ app.use((req, res, next) => {
   }
   
   try {
-    const filePath = path.join(__dirname, '../public', req.path);
+    const filePath = path.join(__dirname, '../public', reqPath);
     let html = fs.readFileSync(filePath, 'utf8');
     html = html.replace(/{{SITE_TITLE}}/g, config.siteTitle);
-    if (req.path === '/index.html' || req.path === 'index.html') {
+    if (reqPath === '/index.html') {
       html = html.replace('{{AUTO_UPLOAD}}', config.autoUpload.toString());
       html = html.replace('{{MAX_RETRIES}}', config.clientMaxRetries.toString());
       const showFileList = req.sessionForTemplate?.role === 'guest' ? false : config.showFileList;
@@ -221,8 +263,8 @@ app.use((req, res, next) => {
   }
 });
 
-// Serve remaining static files
-app.use(express.static('public'));
+// Serve remaining static files (never auto-serve directory indexes)
+app.use(express.static('public', { index: false, redirect: false }));
 // Serve Toastify assets under /toastify
 app.use('/toastify', express.static(path.join(__dirname, '../node_modules/toastify-js/src')));
 

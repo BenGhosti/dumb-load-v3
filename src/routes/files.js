@@ -56,6 +56,16 @@ async function validateRequestedPath(itemPath) {
     return 403;
   }
 
+  // Never expose hidden files (e.g. .metadata, .passkeys.json) or config
+  // files that may live inside the upload directory by default.
+  const relativePath = path.relative(config.uploadDir, itemPath);
+  const segments = relativePath.split(/[\\/]+/).filter(Boolean);
+  if (segments.some((segment) =>
+    segment.startsWith('.') || segment.toLowerCase() === 'guestpins.json'
+  )) {
+    return 403;
+  }
+
   // 2. Existence check - missing files are "not found"
   let exists = false;
   try {
@@ -192,8 +202,8 @@ async function getDirectoryContents(dirPath, relativePath = '') {
     const entries = await fs.readdir(dirPath);
     
     for (const entry of entries) {
-      // Skip metadata directory and hidden files
-      if (entry === '.metadata' || entry.startsWith('.')) {
+      // Skip metadata directory, hidden files and config files stored in uploadDir
+      if (entry === '.metadata' || entry.startsWith('.') || entry.toLowerCase() === 'guestpins.json') {
         continue;
       }
       
