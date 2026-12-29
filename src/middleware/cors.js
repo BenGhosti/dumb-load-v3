@@ -78,7 +78,7 @@ function getCorsOptions(baseUrl) {
     origin: allowedOrigins,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Pin', 'X-Batch-Id'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Batch-Id'],
   };
   return corsOptions;
 }

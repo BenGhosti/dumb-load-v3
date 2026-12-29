@@ -16,7 +16,6 @@ const { config, validateConfig } = require('./config');
 const logger = require('./utils/logger');
 const { ensureDirectoryExists } = require('./utils/fileUtils');
 const { getHelmetConfig, requireAuth, isAuthRequired } = require('./middleware/security');
-const { safeCompare } = require('./utils/security');
 const { isValidSession } = require('./utils/session');
 const { initUploadLimiter, pinVerifyLimiter, pinStatusLimiter, downloadLimiter } = require('./middleware/rateLimiter');
 const { injectDemoBanner, demoMiddleware } = require('./utils/demoMode');
@@ -118,9 +117,7 @@ app.get('/', (req, res) => {
   // Check if authentication is required and a valid session exists
   const session = isValidSession(req.cookies?.DUMBLOAD_SESSION);
   const hasValidSession = !!session;
-  const hasValidPinCookie = config.authMode !== 'passkey' &&
-    req.cookies?.DUMBLOAD_PIN && safeCompare(req.cookies.DUMBLOAD_PIN, config.pin);
-  if (isAuthRequired() && !hasValidSession && !hasValidPinCookie) {
+  if (isAuthRequired() && !hasValidSession) {
     return res.redirect('/login.html');
   }
   
@@ -188,9 +185,7 @@ app.use((req, res, next) => {
   if (req.path === '/index.html' || req.path === 'index.html') {
     const session = isValidSession(req.cookies?.DUMBLOAD_SESSION);
     const hasValidSession = !!session;
-    const hasValidPinCookie = config.authMode !== 'passkey' &&
-      req.cookies?.DUMBLOAD_PIN && safeCompare(req.cookies.DUMBLOAD_PIN, config.pin);
-    if (isAuthRequired() && !hasValidSession && !hasValidPinCookie) {
+    if (isAuthRequired() && !hasValidSession) {
       return res.redirect('/login.html');
     }
     // Guests never see the file list

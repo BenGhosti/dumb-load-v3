@@ -4,8 +4,7 @@
  * Provides Express middleware for securing routes and responses.
  */
 
-const { safeCompare } = require('../utils/security');
-const { isValidSession, createSession, getSessionCookieOptions } = require('../utils/session');
+const { isValidSession } = require('../utils/session');
 const { config } = require('../config');
 const { hasPasskeysSync } = require('../services/passkeyStore');
 const logger = require('../utils/logger');
@@ -118,27 +117,9 @@ function requireAuth(options = {}) {
       return next();
     }
 
-    // PIN fallback (cookie/header) only applies in PIN or both mode.
-    // In passkey-only mode, a stale PIN cookie or header must NOT grant access.
-    if (config.authMode !== 'passkey') {
-      // Fallback: legacy PIN cookie
-      const cookiePin = req.cookies?.DUMBLOAD_PIN;
-      if (config.pin && cookiePin && safeCompare(cookiePin, config.pin)) {
-        const newToken = createSession(req.ip);
-        req.session = { role: 'admin', guestId: null, ip: req.ip };
-        res.cookie(SESSION_COOKIE_NAME, newToken, getSessionCookieOptions(req));
-        return next();
-      }
-
-      // Fallback: PIN header (for API clients)
-      const headerPin = req.headers['x-pin'];
-      if (config.pin && headerPin && safeCompare(headerPin, config.pin)) {
-        const newToken = createSession(req.ip);
-        req.session = { role: 'admin', guestId: null, ip: req.ip };
-        res.cookie(SESSION_COOKIE_NAME, newToken, getSessionCookieOptions(req));
-        return next();
-      }
-    }
+    // PIN login is only handled by POST /api/auth/verify-pin (which enforces
+    // lockout, rate limiting and format validation). Legacy PIN cookies or
+    // X-Pin headers must never grant access directly.
 
     logger.warn(`Unauthorized access attempt from IP: ${req.ip}`);
     res.status(401).json({ error: 'Unauthorized' });
