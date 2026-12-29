@@ -645,7 +645,9 @@
                     return;
                 }
 
-                const showPin = (data.authMode === 'pin' || data.authMode === 'both') && data.pinRequired;
+                // Passkey-only mode allows PIN login as a one-time bootstrap
+                // while no passkey has been registered yet.
+                const showPin = data.pinRequired && (data.authMode !== 'passkey' || !data.hasPasskeys);
                 const showPasskey = data.authMode === 'passkey' || data.authMode === 'both';
 
                 if (showPin) {
@@ -666,7 +668,9 @@
                         // Passkey login is offered but no passkeys exist yet
                         btn.style.display = 'none';
                         note.style.display = 'block';
-                        note.textContent = 'No passkeys registered yet. Register one first or use PIN login.';
+                        note.textContent = showPin
+                            ? 'No passkeys registered yet. Log in with your PIN to register one.'
+                            : 'No passkeys registered yet. Set DUMBLOAD_PIN and log in with the PIN to bootstrap, or register a passkey first.';
                     } else if (!canUseWebAuthn) {
                         // Browser blocks WebAuthn in insecure contexts
                         btn.disabled = true;

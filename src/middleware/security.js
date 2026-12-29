@@ -81,7 +81,9 @@ function isAuthRequired() {
 
   switch (config.authMode) {
     case 'passkey':
-      return passkeyConfigured;
+      // Fail closed: passkey mode always requires authentication. First-run
+      // bootstrap uses PIN login until the first passkey exists (see auth.js).
+      return true;
     case 'both':
       return pinConfigured || passkeyConfigured;
     case 'pin':

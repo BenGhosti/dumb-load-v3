@@ -14,6 +14,7 @@ const {
 const { createSession, destroySession, getSessionCookieOptions } = require('../utils/session');
 const { getClientIp } = require('../utils/ipExtractor');
 const { isAuthRequired } = require('../middleware/security');
+const { hasPasskeysSync } = require('../services/passkeyStore');
 const { isGuestFeatureEnabled, getGuestPinByPin, getPinStatus, updateGuestPin } = require('../utils/guestPins');
 
 const SESSION_COOKIE_NAME = 'DUMBLOAD_SESSION';
@@ -26,8 +27,9 @@ router.post('/verify-pin', async (req, res) => {
   const ip = getClientIp(req);
   
   try {
-    // Reject PIN login when only passkey authentication is enabled
-    if (config.authMode === 'passkey') {
+    // In passkey-only mode PIN login is disabled - except for first-run
+    // bootstrap while no passkey has been registered yet (requires DUMBLOAD_PIN).
+    if (config.authMode === 'passkey' && hasPasskeysSync()) {
       return res.status(403).json({
         success: false,
         error: 'PIN login is disabled. Use passkey authentication instead.'
