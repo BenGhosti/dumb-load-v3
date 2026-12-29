@@ -473,6 +473,12 @@ function validateConfig() {
     );
   }
 
+  if (config.authMode === 'passkey' && !config.pin) {
+    logger.warn(
+      'Passkey-only mode without DUMBLOAD_PIN: if no passkey is registered yet, set DUMBLOAD_PIN for the one-time PIN bootstrap.'
+    );
+  }
+
   if (config.adminEnabled) {
     logger.info(`Passkey management enabled at: ${config.adminPath}`);
   } else {
