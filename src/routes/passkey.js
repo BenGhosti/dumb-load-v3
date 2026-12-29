@@ -31,24 +31,43 @@ const SESSION_COOKIE_NAME = 'DUMBLOAD_SESSION';
  */
 function getRpContext(req) {
   const explicitRpId = (process.env.DUMBLOAD_RP_ID || '').trim();
-  const rpId = explicitRpId || req.hostname || config.rpId || 'localhost';
 
-  // Determine the public-facing origin protocol. The Node.js server only ever
-  // speaks plain HTTP, so detect HTTPS from (in order):
-  //   1. req.protocol (correct when TRUST_PROXY=true is set)
-  //   2. the X-Forwarded-Proto header set by a reverse proxy (e.g. Nginx PM)
-  //   3. BASE_URL starting with https://
+  // Prefer the configured BASE_URL host/origin. Only fall back to the request
+  // host when BASE_URL is not set (validated for basic host syntax).
+  let host = '';
   let protocol = req.protocol;
-  if (protocol === 'http') {
+  const configuredBaseUrl = (process.env.BASE_URL || '').trim();
+  if (configuredBaseUrl) {
+    try {
+      const base = new URL(configuredBaseUrl);
+      host = base.host;
+      if (base.protocol === 'https:') protocol = 'https';
+    } catch {
+      /* invalid BASE_URL is reported by config validation */
+    }
+  }
+  if (!host) {
+    const requestHost = (req.get('host') || '').trim();
+    host = /^[a-z0-9.-]+(:\d+)?$/i.test(requestHost) ? requestHost : 'localhost';
+  }
+
+  // Only trust X-Forwarded-Proto when proxy trust is explicitly enabled.
+  // Without TRUST_PROXY an arbitrary client could spoof the protocol.
+  if (protocol === 'http' && config.trustProxy) {
     const forwardedProto = ((req.headers['x-forwarded-proto'] || '').toString().split(',')[0] || '').trim();
-    if (forwardedProto === 'https' || /^https:\/\//i.test(process.env.BASE_URL || '')) {
+    if (forwardedProto === 'https') {
       protocol = 'https';
     }
   }
 
-  const rpOrigin = `${protocol}://${req.get('host')}`;
+  const hostname = host.replace(/:\d+$/, '');
+  const rpId = explicitRpId || hostname || config.rpId || 'localhost';
+  const rpOrigin = `${protocol}://${host}`;
   return { rpId, rpOrigin };
 }
+
+// Exported for unit tests
+router.getRpContext = getRpContext;
 
 /**
  * Middleware that blocks ALL passkey management endpoints when the admin
