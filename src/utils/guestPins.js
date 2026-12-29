@@ -185,8 +185,35 @@ function getPinStatus(record) {
  * @param {number} [options.maxTotalBytes] - Total byte quota, 0 = unlimited (default: config default)
  * @returns {Promise<Object>} { pin, id, expiresAt, ... } - plain PIN is returned ONCE here
  */
+/**
+ * Generate a guest PIN that collides neither with the master PIN nor with any
+ * stored guest PIN (active or inactive) so guesses cannot be ambiguous.
+ * @param {Array} pins - Existing guest PIN records (with hashes)
+ * @returns {Promise<string>}
+ */
+async function generateUniqueGuestPin(pins) {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const pin = generateGuestPin();
+    if (config.pin && pin === config.pin) continue;
+    let collides = false;
+    for (const record of pins) {
+      try {
+        if (await verifyPinHash(pin, record.pinHash)) {
+          collides = true;
+          break;
+        }
+      } catch (err) {
+        logger.error(`Guest PIN collision check error: ${err.message}`);
+      }
+    }
+    if (!collides) return pin;
+  }
+  throw new Error('Failed to generate a unique guest PIN');
+}
+
 async function createGuestPin({ ttlMin, maxUploads, maxTotalBytes } = {}) {
-  const pin = generateGuestPin();
+  const pins = await loadGuestPins();
+  const pin = await generateUniqueGuestPin(pins);
   const pinHash = await hashPin(pin);
   const ttl = (ttlMin && ttlMin > 0) ? ttlMin * 60 * 1000 : config.guestPinTtlDefaultMs;
   const record = {
@@ -203,7 +230,6 @@ async function createGuestPin({ ttlMin, maxUploads, maxTotalBytes } = {}) {
     lastUploadAt: null,
     uploads: [],
   };
-  const pins = await loadGuestPins();
   pins.push(record);
   await saveGuestPins(pins);
   logger.info(`Created guest PIN ${record.id} (ttl ${ttl / 60000} min, maxUploads ${record.maxUploads || 'unlimited'})`);

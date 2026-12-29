@@ -118,7 +118,7 @@ All settings live in the `.env` file. Copy `.env.example` to get started.
 | `DUMBLOAD_RP_ID`     | WebAuthn Relying Party ID override                                 | hostname of BASE_URL |
 | `DUMBLOAD_RP_NAME`   | WebAuthn Relying Party name                                        | `DumbLoad`       |
 | `DUMBLOAD_ADMIN_PATH`| Secret path for passkey management (empty = admin **disabled**)    | *(disabled)*     |
-| `TRUST_PROXY`        | Trust proxy headers (`X-Forwarded-*`) — enable behind a reverse proxy | `false`      |
+| `TRUST_PROXY`        | Trust proxy headers (`X-Forwarded-*`) — enable only behind a reverse proxy (never on a directly exposed instance; use with `TRUSTED_PROXY_IPS` if possible) | `false`      |
 | `TRUSTED_PROXY_IPS`  | Comma-separated trusted proxy IPs (requires `TRUST_PROXY=true`)    | *(none)*         |
 
 ### Guest PIN access

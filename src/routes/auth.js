@@ -95,6 +95,7 @@ router.post('/verify-pin', async (req, res) => {
     if (isGuestFeatureEnabled()) {
       const guestRecord = await getGuestPinByPin(cleanedPin);
       if (guestRecord && getPinStatus(guestRecord) === 'active') {
+        resetAttempts(ip);
         logger.info(`Guest PIN verified (${guestRecord.id}), awaiting name from IP: ${ip}`);
         return res.json({ success: true, requiresName: true, error: null });
       }
@@ -144,6 +145,19 @@ router.post('/guest-verify', async (req, res) => {
       return res.status(400).json({ success: false, error: 'Name is too long' });
     }
 
+    // Shared lockout protection with the master PIN verification
+    if (isLockedOut(ip)) {
+      const attempts = recordAttempt(ip);
+      const timeLeft = Math.ceil(
+        (LOCKOUT_DURATION - (Date.now() - attempts.lastAttempt)) / 1000 / 60
+      );
+      logger.warn(`Guest login attempt from locked out IP: ${ip}`);
+      return res.status(429).json({
+        success: false,
+        error: `Too many PIN verification attempts. Please try again in ${timeLeft} minutes.`
+      });
+    }
+
     // PIN format: digits, same length as the master PIN
     if (!pin || typeof pin !== 'string' || !/^\d+$/.test(pin)) {
       return res.status(401).json({ success: false, error: 'PIN expired or invalid' });
@@ -154,11 +168,13 @@ router.post('/guest-verify', async (req, res) => {
 
     const record = await getGuestPinByPin(pin);
     if (!record || getPinStatus(record) !== 'active') {
+      recordAttempt(ip);
       logger.warn(`Guest login failed (invalid/expired PIN) from IP: ${ip}`);
       return res.status(401).json({ success: false, error: 'PIN expired or invalid' });
     }
 
     // Create a guest session
+    resetAttempts(ip);
     const cleanName = name.trim();
     await updateGuestPin(record.id, { name: cleanName }).catch(() => {});
     const sessionToken = createSession(ip, { role: 'guest', guestId: record.id });
