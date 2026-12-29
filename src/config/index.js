@@ -46,7 +46,7 @@ console.log('Loaded ENV:', {
   LOCAL_UPLOAD_DIR: process.env.LOCAL_UPLOAD_DIR,
   NODE_ENV,
   BASE_URL,
-  ALLOWED_ORIGINS: process.env.ALLOWED_ORIGINS || '*',
+  ALLOWED_ORIGINS: process.env.ALLOWED_ORIGINS || '(same-origin)',
 });
 const logAndReturn = (key, value, isDefault = false) => {
   logConfig(`${key}: ${value}${isDefault ? ' (default)' : ''}`);

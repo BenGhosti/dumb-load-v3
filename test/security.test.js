@@ -273,16 +273,37 @@ describe('Security Tests', () => {
   });
   
   describe('CORS Protection', () => {
-    it('should include CORS headers', async () => {
+    it('reflects only an allowed origin and never a wildcard with credentials', async () => {
+      const allowedOrigin = new URL(config.baseUrl).origin;
       const response = await makeRequest({
         host: 'localhost',
         port: server.address().port,
         path: '/api/files',
         method: 'GET',
+        headers: { Origin: allowedOrigin },
       });
-      
-      // CORS headers should be present
-      assert.ok(response.headers['access-control-allow-origin'] !== undefined);
+
+      assert.strictEqual(response.headers['access-control-allow-origin'], allowedOrigin);
+      assert.strictEqual(response.headers['access-control-allow-credentials'], 'true');
+    });
+
+    it('rejects requests with an untrusted Origin', async () => {
+      const response = await makeRequest({
+        host: 'localhost',
+        port: server.address().port,
+        path: '/api/upload/init',
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://evil.example',
+        },
+      }, {
+        filename: 'csrf.txt',
+        fileSize: 10,
+      });
+
+      assert.strictEqual(response.status, 403);
+      assert.strictEqual(response.headers['access-control-allow-origin'], undefined);
     });
   });
   

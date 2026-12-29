@@ -1,18 +1,27 @@
-const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS || process.env.ALLOWED_IFRAME_ORIGINS || '*';
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS ?? process.env.ALLOWED_IFRAME_ORIGINS ?? '').trim();
 const NODE_ENV = process.env.NODE_ENV || 'production';
 let allowedOrigins = [];
+let allowAnyOrigin = false;
 
 function setupOrigins(baseUrl) {
     const normalizedBaseUrl = normalizeOrigin(baseUrl);
     allowedOrigins = [ normalizedBaseUrl ];
+    allowAnyOrigin = false;
 
-    if (NODE_ENV === 'development' || ALLOWED_ORIGINS === '*') allowedOrigins = '*';
-    else if (ALLOWED_ORIGINS && typeof ALLOWED_ORIGINS === 'string') {
+    if (NODE_ENV === 'development' && (ALLOWED_ORIGINS === '' || ALLOWED_ORIGINS === '*')) {
+        // Development convenience only: default to wildcard in dev mode
+        allowedOrigins = '*';
+        allowAnyOrigin = true;
+    } else if (ALLOWED_ORIGINS === '*') {
+        // Explicit wildcard: CORS is served without credentials (see below)
+        allowedOrigins = '*';
+        allowAnyOrigin = true;
+    } else if (ALLOWED_ORIGINS) {
         try {
-          const allowed = ALLOWED_ORIGINS.split(',').map(origin => origin.trim());
+          const allowed = ALLOWED_ORIGINS.split(',').map(origin => origin.trim()).filter(Boolean);
           allowed.forEach(origin => {
               const normalizedOrigin = normalizeOrigin(origin);
-              if (normalizedOrigin !== baseUrl) allowedOrigins.push(normalizedOrigin);
+              if (normalizedOrigin && normalizedOrigin !== normalizedBaseUrl) allowedOrigins.push(normalizedOrigin);
           });
         }
         catch (error) {
@@ -36,50 +45,53 @@ function normalizeOrigin(origin) {
 }
 
 function validateOrigin(origin) {
-  if (NODE_ENV === 'development' || allowedOrigins === '*') return true;
+  if (allowAnyOrigin) return true;
 
   try {
-      if (origin) origin = normalizeOrigin(origin);
-      else {
-          console.warn("No origin to validate.");
-          return false;
-      }
+      if (!origin) return false;
+      origin = normalizeOrigin(origin);
 
-      console.log("Validating Origin:", origin);
       if (allowedOrigins.includes(origin)) {
-        console.log("Allowed request from origin:", origin);
         return true;
-      } 
-      else {
-          console.warn("Blocked request from origin:", origin);
-          return false;
       }
+      console.warn("Blocked request from origin:", origin);
+      return false;
   }
   catch (error) {
       console.error(error);
+      return false;
   }
 }
 
 function originValidationMiddleware(req, res, next) {
-  const origin = req.headers.origin || req.headers.referer || `${req.protocol}://${req.headers.host}`;
-  const isOriginValid = validateOrigin(origin);
-  if (isOriginValid) {
-      next();
-  } else {
-      res.status(403).json({ error: 'Forbidden' });
+  const origin = req.headers.origin || req.headers.referer;
+
+  // Non-browser clients send neither Origin nor Referer. Authentication
+  // cookies are SameSite=Strict, so cross-site browser requests cannot carry
+  // a session; any browser request that does send Origin/Referer must match
+  // the allowlist (never trust a spoofable Host header as fallback).
+  if (!origin) {
+      return next();
   }
+  if (validateOrigin(origin)) {
+      return next();
+  }
+  return res.status(403).json({ error: 'Forbidden' });
 }
 
 function getCorsOptions(baseUrl) {
-  const allowedOrigins = setupOrigins(baseUrl);
+  setupOrigins(baseUrl);
+  const wildcard = allowAnyOrigin;
   const corsOptions = {
-    // Note: auth cookies are sameSite=strict, so cross-origin credentialed
-    // requests cannot carry a session regardless of the ACAO header.
-    origin: allowedOrigins,
-    credentials: true,
+    origin: wildcard ? '*' : allowedOrigins,
+    // Never combine a wildcard origin with Access-Control-Allow-Credentials
+    credentials: !wildcard,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Pin', 'X-Batch-Id'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Batch-Id'],
   };
+  if (wildcard) {
+    console.warn('CORS: wildcard origin enabled WITHOUT credentials. Set ALLOWED_ORIGINS to restrict origins.');
+  }
   return corsOptions;
 }
 
