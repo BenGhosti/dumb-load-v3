@@ -15,6 +15,81 @@ const MAX_UPLOAD_LOG_ENTRIES = 100;
 
 let guestPins = null; // In-memory cache: array of guest PIN records
 
+// Pending guest upload reservations to close the quota race between /init
+// and upload completion: guestId -> Map<uploadId, { size, at }>
+const pendingGuestUploads = new Map();
+const PENDING_RESERVATION_TTL_MS = 60 * 60 * 1000; // 1 hour safety expiry
+
+function getPendingReservation(guestId) {
+  const reservations = pendingGuestUploads.get(guestId);
+  if (!reservations) return { count: 0, bytes: 0 };
+  const now = Date.now();
+  let count = 0;
+  let bytes = 0;
+  for (const [uploadId, entry] of reservations.entries()) {
+    if (now - entry.at > PENDING_RESERVATION_TTL_MS) {
+      reservations.delete(uploadId);
+      continue;
+    }
+    count += 1;
+    bytes += entry.size;
+  }
+  if (reservations.size === 0) pendingGuestUploads.delete(guestId);
+  return { count, bytes };
+}
+
+/**
+ * Atomically reserve quota for a new guest upload. The check and reservation
+ * happen synchronously after loading the cached record so concurrent /init
+ * requests cannot overrun maxUploads or maxTotalBytes.
+ * @param {string} id - Guest PIN ID
+ * @param {number} size - File size in bytes
+ * @param {string} uploadId - Upload ID to associate the reservation with
+ * @returns {Promise<{ok: boolean, code?: string, record?: Object, used?: number, limit?: number, remaining?: number}>}
+ */
+async function reserveGuestUpload(id, size, uploadId) {
+  const pins = await loadGuestPins();
+  const record = pins.find(p => p.id === id);
+  if (!record || getPinStatus(record) !== 'active') {
+    return { ok: false, code: 'inactive' };
+  }
+  const pending = getPendingReservation(id);
+  if (record.maxUploads > 0 && record.uploadCount + pending.count >= record.maxUploads) {
+    return { ok: false, code: 'used-up' };
+  }
+  const reservedTotal = record.totalBytes + pending.bytes;
+  if (record.maxTotalBytes > 0 && reservedTotal + size > record.maxTotalBytes) {
+    return {
+      ok: false,
+      code: 'quota',
+      used: reservedTotal,
+      limit: record.maxTotalBytes,
+      remaining: Math.max(0, record.maxTotalBytes - reservedTotal),
+    };
+  }
+  let reservations = pendingGuestUploads.get(id);
+  if (!reservations) {
+    reservations = new Map();
+    pendingGuestUploads.set(id, reservations);
+  }
+  reservations.set(uploadId, { size, at: Date.now() });
+  return { ok: true, record };
+}
+
+/**
+ * Release a pending upload reservation (cancel, error or failed scan).
+ * @param {string} id - Guest PIN ID
+ * @param {string} uploadId - Upload ID
+ * @returns {boolean} True if a reservation was removed
+ */
+function releaseGuestUpload(id, uploadId) {
+  const reservations = pendingGuestUploads.get(id);
+  if (!reservations) return false;
+  const removed = reservations.delete(uploadId);
+  if (reservations.size === 0) pendingGuestUploads.delete(id);
+  return removed;
+}
+
 /**
  * Check whether the guest PIN feature is effectively enabled
  * (env flag set AND a master PIN exists, since guest PINs share its length).
@@ -263,12 +338,14 @@ async function updateGuestPin(id, updates) {
  * @param {string} id - PIN record ID
  * @param {number} size - File size in bytes
  * @param {Object} info - { filename, scanStatus }
- * @returns {Promise<Object|null>} The created upload log entry, or null if the record is gone
+ * @param {string} [uploadId] - Upload ID of the reservation to consume
+ * @returns {Promise<Object|null>} The created upload log entry, or null if the record is gone/inactive
  */
-async function recordGuestUpload(id, size, info = {}) {
+async function recordGuestUpload(id, size, info = {}, uploadId = null) {
+  if (uploadId) releaseGuestUpload(id, uploadId);
   const pins = await loadGuestPins();
   const record = pins.find(p => p.id === id);
-  if (!record) return null;
+  if (!record || getPinStatus(record) !== 'active') return null;
   const entry = {
     id: crypto.randomBytes(6).toString('hex'),
     filename: info.filename || 'unknown',
@@ -316,8 +393,9 @@ async function removeGuestUpload(id, uploadLogId) {
   if (!record) return false;
   const index = record.uploads.findIndex(u => u.id === uploadLogId);
   if (index === -1) return false;
-  record.uploads.splice(index, 1);
+  const [removedEntry] = record.uploads.splice(index, 1);
   record.uploadCount = Math.max(0, record.uploadCount - 1);
+  record.totalBytes = Math.max(0, (record.totalBytes || 0) - (removedEntry.size || 0));
   await saveGuestPins(pins);
   return true;
 }
@@ -389,6 +467,8 @@ module.exports = {
   getGuestPinById,
   getGuestPinByPin,
   getPinStatus,
+  reserveGuestUpload,
+  releaseGuestUpload,
   createGuestPin,
   revokeGuestPin,
   deleteGuestPin,

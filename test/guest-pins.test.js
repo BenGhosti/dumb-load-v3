@@ -285,4 +285,78 @@ describe('Guest PIN feature', () => {
     const login = await jsonRequest('POST', '/api/auth/guest-verify', { name: 'Rev', pin: created.json.pin });
     assert.strictEqual(login.status, 401, 'revoked PIN must not log in');
   });
+
+  it('enforces maxUploads atomically for parallel upload inits', async () => {
+    const created = await createGuestPin({ ttlMin: 60, maxUploads: 1, maxTotalBytesMB: 5 }, adminCookie);
+    const login = await jsonRequest('POST', '/api/auth/guest-verify', { name: 'Race', pin: created.json.pin });
+    assert.strictEqual(login.status, 200);
+    const raceCookie = login.headers['set-cookie'].join('; ');
+
+    const results = await Promise.all(
+      Array.from({ length: 5 }, (_, i) =>
+        jsonRequest('POST', '/api/upload/init', { filename: `race${i}.txt`, fileSize: 4 }, raceCookie)
+      )
+    );
+    const okCount = results.filter((r) => r.status === 200).length;
+    assert.strictEqual(okCount, 1, `exactly one parallel init should succeed, got: ${results.map((r) => r.status).join(',')}`);
+    for (const r of results.filter((res) => res.status !== 200)) {
+      assert.strictEqual(r.status, 403, r.body);
+    }
+  });
+
+  it('denies cross-session access to upload chunks and cancel', async () => {
+    const a = await createGuestPin({ ttlMin: 60, maxUploads: 5, maxTotalBytesMB: 5 }, adminCookie);
+    const b = await createGuestPin({ ttlMin: 60, maxUploads: 5, maxTotalBytesMB: 5 }, adminCookie);
+    const loginA = await jsonRequest('POST', '/api/auth/guest-verify', { name: 'Alice', pin: a.json.pin });
+    const loginB = await jsonRequest('POST', '/api/auth/guest-verify', { name: 'Bob', pin: b.json.pin });
+    assert.strictEqual(loginA.status, 200);
+    assert.strictEqual(loginB.status, 200);
+    const cookieA = loginA.headers['set-cookie'].join('; ');
+    const cookieB = loginB.headers['set-cookie'].join('; ');
+
+    const initA = await jsonRequest('POST', '/api/upload/init', { filename: 'secret.txt', fileSize: 5 }, cookieA);
+    assert.strictEqual(initA.status, 200, initA.body);
+    const uploadId = initA.json.uploadId;
+
+    const chunkB = await makeRequest(
+      { method: 'POST', path: `/api/upload/chunk/${uploadId}`, headers: { 'Content-Type': 'application/octet-stream', Cookie: cookieB } },
+      'hello'
+    );
+    assert.strictEqual(chunkB.status, 403, chunkB.body);
+
+    const cancelB = await jsonRequest('POST', `/api/upload/cancel/${uploadId}`, {}, cookieB);
+    assert.strictEqual(cancelB.status, 403, cancelB.body);
+
+    const chunkAdmin = await makeRequest(
+      { method: 'POST', path: `/api/upload/chunk/${uploadId}`, headers: { 'Content-Type': 'application/octet-stream', Cookie: adminCookie } },
+      'hello'
+    );
+    assert.strictEqual(chunkAdmin.status, 403, chunkAdmin.body);
+
+    const chunkA = await makeRequest(
+      { method: 'POST', path: `/api/upload/chunk/${uploadId}`, headers: { 'Content-Type': 'application/octet-stream', Cookie: cookieA } },
+      'hello'
+    );
+    assert.strictEqual(chunkA.status, 200, chunkA.body);
+  });
+
+  it('rejects chunks after the guest PIN was revoked', async () => {
+    const created = await createGuestPin({ ttlMin: 60, maxUploads: 5, maxTotalBytesMB: 5 }, adminCookie);
+    const login = await jsonRequest('POST', '/api/auth/guest-verify', { name: 'Revoked', pin: created.json.pin });
+    const revCookie = login.headers['set-cookie'].join('; ');
+    const initRes = await jsonRequest('POST', '/api/upload/init', { filename: 'later.txt', fileSize: 5 }, revCookie);
+    assert.strictEqual(initRes.status, 200, initRes.body);
+    const uploadId = initRes.json.uploadId;
+
+    const del = await makeRequest(
+      { method: 'DELETE', path: `/api/guest-pins/${created.json.id}`, headers: { Cookie: adminCookie } }
+    );
+    assert.strictEqual(del.status, 200);
+
+    const chunk = await makeRequest(
+      { method: 'POST', path: `/api/upload/chunk/${uploadId}`, headers: { 'Content-Type': 'application/octet-stream', Cookie: revCookie } },
+      'hello'
+    );
+    assert.strictEqual(chunk.status, 403, chunk.body);
+  });
 });

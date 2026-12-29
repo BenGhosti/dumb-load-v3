@@ -13,7 +13,13 @@ const fsSync = require('fs'); // For sync checks like existsSync
 const { config } = require('../config');
 const logger = require('../utils/logger');
 const { getUniqueFolderPath, sanitizePathPreserveDirsSafe, sanitizeFilenameSafe, isValidBatchId, isPathWithinUploadDir } = require('../utils/fileUtils');
-const { getGuestPinById, getPinStatus, recordGuestUpload } = require('../utils/guestPins');
+const {
+  getGuestPinById,
+  getPinStatus,
+  recordGuestUpload,
+  reserveGuestUpload,
+  releaseGuestUpload,
+} = require('../utils/guestPins');
 const { shouldScanClamav, runClamavScan } = require('../services/clamav');
 const { queueVirusTotalScan } = require('../services/virustotal');
 const { sendNotification } = require('../services/notifications');
@@ -32,6 +38,52 @@ const batchActivity = new Map();
 const BATCH_TIMEOUT = 30 * 60 * 1000; // 30 minutes for batch/folderMapping cleanup
 
 // --- Guest Upload Helpers ---
+
+/**
+ * Verify that the current session is allowed to modify the given upload.
+ * Guests may only touch their own uploads; admin sessions must not touch
+ * guest uploads. Sends a 403 response and returns false when denied.
+ * @param {Object} req - Express request
+ * @param {Object} res - Express response
+ * @param {Object} metadata - Upload metadata
+ * @returns {boolean} True if access is allowed
+ */
+function checkUploadAccess(req, res, metadata) {
+  const session = req.session;
+  if (session && session.role === 'guest') {
+    if (!metadata.guestId || metadata.guestId !== session.guestId) {
+      res.status(403).json({ error: 'Upload access denied' });
+      return false;
+    }
+  } else if (metadata.guestId) {
+    // Admin sessions (or unauthenticated legacy mode) must not modify guest uploads
+    if (session && session.role !== 'guest') {
+      res.status(403).json({ error: 'Upload access denied' });
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Check whether a guest inventory is still active; cleans up and releases the
+ * reservation when the PIN was revoked/expired/used up mid-upload.
+ * @param {Object} res - Express response
+ * @param {Object} metadata - Upload metadata
+ * @returns {Promise<boolean>} True if the upload may continue
+ */
+async function ensureGuestUploadActive(res, metadata) {
+  if (!metadata.guestId) return true;
+  const guestRecord = await getGuestPinById(metadata.guestId);
+  if (guestRecord && getPinStatus(guestRecord) === 'active') return true;
+
+  releaseGuestUpload(metadata.guestId, metadata.uploadId);
+  await fs.unlink(metadata.partialFilePath).catch(() => {});
+  await deleteUploadMetadata(metadata.uploadId).catch(() => {});
+  logger.warn(`Upload ${metadata.uploadId} aborted: guest PIN ${metadata.guestId} is no longer active`);
+  res.status(403).json({ error: 'PIN used up or invalid' });
+  return false;
+}
 
 /**
  * Build the guest upload folder name: <name>_<pinId>_<YYYYMMDD>
@@ -58,6 +110,7 @@ async function handleCompletedUpload(metadata) {
     scanStatus = scanResult.status;
     if (!scanResult.ok) {
       await fs.unlink(metadata.filePath).catch(() => {});
+      if (metadata.guestId) releaseGuestUpload(metadata.guestId, metadata.uploadId);
       logger.warn(`Upload ${metadata.uploadId} rejected after ClamAV scan (${scanResult.signature || scanResult.error})`);
       return {
         ok: false,
@@ -72,8 +125,14 @@ async function handleCompletedUpload(metadata) {
     const entry = await recordGuestUpload(metadata.guestId, metadata.fileSize, {
       filename: metadata.originalFilename,
       scanStatus,
-    });
-    uploadLogId = entry ? entry.id : null;
+    }, metadata.uploadId);
+    if (!entry) {
+      // Guest PIN was revoked/expired/used up while the upload was running
+      await fs.unlink(metadata.filePath).catch(() => {});
+      logger.warn(`Upload ${metadata.uploadId} rejected: guest PIN ${metadata.guestId} is no longer active`);
+      return { ok: false, scanStatus, reason: 'guest-inactive' };
+    }
+    uploadLogId = entry.id;
   } else {
     sendNotification(metadata.originalFilename, metadata.fileSize, config);
   }
@@ -220,6 +279,9 @@ router.post('/init', async (req, res) => {
   if (clientBatchId && !isValidBatchId(batchId)) return res.status(400).json({ error: 'Invalid batch ID format' });
   batchActivity.set(batchId, Date.now()); // Track batch session activity
 
+  let uploadId = null;
+  let guestId = null;
+
   try {
     // --- Path handling and Sanitization ---
     const sanitizedFilename = sanitizePathPreserveDirsSafe(filename);
@@ -245,9 +307,8 @@ router.post('/init', async (req, res) => {
     }
 
     // --- Determine Paths & Handle Folders ---
-    const uploadId = crypto.randomBytes(16).toString('hex');
+    uploadId = crypto.randomBytes(16).toString('hex');
     let finalFilePath;
-    let guestId = null;
 
     if (req.session && req.session.role === 'guest') {
       // --- Guest upload: dedicated folder per guest PIN ---
@@ -375,6 +436,22 @@ router.post('/init', async (req, res) => {
       lastActivity: Date.now()
     };
 
+    // Atomically reserve guest quota before creating the upload metadata
+    if (guestId) {
+      const reservation = await reserveGuestUpload(guestId, size, uploadId);
+      if (!reservation.ok) {
+        if (reservation.code === 'quota') {
+          return res.status(413).json({
+            error: 'Guest PIN upload quota exceeded',
+            used: reservation.used,
+            limit: reservation.limit,
+            remaining: reservation.remaining,
+          });
+        }
+        return res.status(403).json({ error: 'PIN used up or invalid' });
+      }
+    }
+
     await writeUploadMetadata(uploadId, metadata);
     logger.info(`Initialized persistent upload: ${uploadId} for ${safeFilename} -> ${finalFilePath}`);
 
@@ -386,9 +463,12 @@ router.post('/init', async (req, res) => {
         const completed = await handleCompletedUpload(metadata);
         await deleteUploadMetadata(uploadId); // Clean up metadata since it's done
         if (!completed.ok) {
-          return res.status(400).json({ error: completed.reason === 'malware'
+          const message = completed.reason === 'malware'
             ? 'File rejected (malware detected)'
-            : 'File could not be scanned - upload rejected' });
+            : completed.reason === 'guest-inactive'
+              ? 'Upload not allowed: guest PIN is no longer active'
+              : 'File could not be scanned - upload rejected';
+          return res.status(400).json({ error: message });
         }
       } catch (writeErr) {
         logger.error(`Failed to create zero-byte file ${finalFilePath}: ${writeErr.message}`);
@@ -400,8 +480,9 @@ router.post('/init', async (req, res) => {
     res.json({ uploadId });
 
   } catch (err) {
+    if (guestId && uploadId) releaseGuestUpload(guestId, uploadId);
     logger.error(`Upload initialization failed: ${err.message} ${err.stack}`);
-    return res.status(500).json({ error: 'Failed to initialize upload', details: err.message });
+    return res.status(500).json({ error: 'Failed to initialize upload' });
   }
 });
 
@@ -446,6 +527,15 @@ router.post('/chunk/:uploadId', chunkUploadLimiter, express.raw({
       } catch {
         return res.status(404).json({ error: 'Upload session not found or already completed' });
       }
+    }
+
+    // Only the session that owns the upload may modify it, and a guest PIN
+    // must still be active (not revoked/expired/used up) mid-upload.
+    if (!checkUploadAccess(req, res, metadata)) {
+      return;
+    }
+    if (!(await ensureGuestUploadActive(res, metadata))) {
+      return;
     }
 
     // Update batch activity using metadata's batchId
@@ -526,9 +616,12 @@ router.post('/chunk/:uploadId', chunkUploadLimiter, express.raw({
         await deleteUploadMetadata(uploadId); // Clean up metadata file AFTER successful rename/scan
         if (!completed.ok) {
           logger.warn(`Upload ${uploadId} rejected after scan (${completed.scanStatus})`);
-          return res.status(400).json({ error: completed.reason === 'malware'
+          const message = completed.reason === 'malware'
             ? 'File rejected (malware detected)'
-            : 'File could not be scanned - upload rejected' });
+            : completed.reason === 'guest-inactive'
+              ? 'Upload not allowed: guest PIN is no longer active'
+              : 'File could not be scanned - upload rejected';
+          return res.status(400).json({ error: message });
         }
         logger.success(`Upload completed and finalized: ${metadata.originalFilename} as ${metadata.filePath} (${metadata.fileSize} bytes)`);
       } catch (renameErr) {
@@ -553,7 +646,7 @@ router.post('/chunk/:uploadId', chunkUploadLimiter, express.raw({
     }
     logger.error(`Chunk upload failed for ${uploadId}: ${err.message} ${err.stack}`);
     // Don't delete metadata on generic chunk errors, let client retry or cleanup handle stale files
-    res.status(500).json({ error: 'Failed to process chunk', details: err.message });
+    res.status(500).json({ error: 'Failed to process chunk' });
   }
 });
 
@@ -572,6 +665,12 @@ router.post('/cancel/:uploadId', async (req, res) => {
     const metadata = await readUploadMetadata(uploadId);
 
     if (metadata) {
+      if (!checkUploadAccess(req, res, metadata)) {
+        return;
+      }
+      if (metadata.guestId) {
+        releaseGuestUpload(metadata.guestId, uploadId);
+      }
       // Delete partial file first
       try {
         await fs.unlink(metadata.partialFilePath);
