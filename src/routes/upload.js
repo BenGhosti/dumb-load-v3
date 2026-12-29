@@ -18,7 +18,7 @@ const { shouldScanClamav, runClamavScan } = require('../services/clamav');
 const { queueVirusTotalScan } = require('../services/virustotal');
 const { sendNotification } = require('../services/notifications');
 const { isDemoMode } = require('../utils/demoMode');
-const { chunkUploadLimiter } = require('../middleware/rateLimiter');
+const { initUploadLimiter, chunkUploadLimiter } = require('../middleware/rateLimiter');
 
 // --- Persistence Setup ---
 const METADATA_DIR = path.join(config.uploadDir, '.metadata');
@@ -184,7 +184,7 @@ if (!process.env.DISABLE_BATCH_CLEANUP) {
 // --- Routes ---
 
 // Initialize upload
-router.post('/init', async (req, res) => {
+router.post('/init', initUploadLimiter, async (req, res) => {
   // DEMO MODE CHECK - Bypass persistence if in demo mode
   if (isDemoMode()) {
     const { filename, fileSize } = req.body;

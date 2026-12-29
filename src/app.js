@@ -18,7 +18,7 @@ const { ensureDirectoryExists } = require('./utils/fileUtils');
 const { getHelmetConfig, requireAuth, isAuthRequired } = require('./middleware/security');
 const { safeCompare } = require('./utils/security');
 const { isValidSession } = require('./utils/session');
-const { initUploadLimiter, pinVerifyLimiter, pinStatusLimiter, downloadLimiter } = require('./middleware/rateLimiter');
+const { pinVerifyLimiter, pinStatusLimiter, downloadLimiter } = require('./middleware/rateLimiter');
 const { injectDemoBanner, demoMiddleware } = require('./utils/demoMode');
 const { originValidationMiddleware, getCorsOptions } = require('./middleware/cors');
 const { loadPasskeys } = require('./services/passkeyStore');
@@ -107,7 +107,7 @@ app.use('/api/passkey', passkeyRoutes);
 
 // Upload routes allow guest sessions (upload-only access).
 // All other routes below reject guest sessions (requireAuth default).
-app.use('/api/upload', requireAuth({ allowGuest: true }), initUploadLimiter, uploadRouter);
+app.use('/api/upload', requireAuth({ allowGuest: true }), uploadRouter);
 app.use('/api/files', requireAuth(), downloadLimiter, fileRoutes);
 
 // Guest PIN management (admin only)
